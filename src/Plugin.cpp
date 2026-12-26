@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "Config.h"
 #include "InputHandler.h"
+#include "KhaosMenu.h"
 
 namespace {
     PluginHandle g_pluginHandle = kPluginHandle_Invalid;
@@ -27,7 +28,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 2;
+        info->version = 3;
 
         if (skse->isEditor) {
             return false;
@@ -45,9 +46,10 @@ extern "C" {
         g_messaging = static_cast<SKSEMessagingInterface*>(skse->QueryInterface(kInterface_Messaging));
         if (g_messaging) {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
+            SkyDodgeLE::KhaosMenu::Register(g_pluginHandle, g_messaging);
         }
 
-        _MESSAGE("SkyDodgeLE v0.2 loaded (script-free, Win32, SKSE 1.7.3).");
+        _MESSAGE("SkyDodgeLE v0.3 loaded (script-free, Win32, SKSE 1.7.3, KHA-OS ready).");
         return true;
     }
 

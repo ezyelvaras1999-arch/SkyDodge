@@ -9,7 +9,7 @@
 #include <cmath>
 #include <memory>
 
-// SKSE 1.7.3 headers (fetched automatically into extern/skse by GitHub Actions)
+// SKSE 1.7.3 headers (mounted inside SKSE tree by build.yml, same as NahIDWin)
 #include "common/IDebugLog.h"
 #include "skse/PluginAPI.h"
 #include "skse/skse_version.h"
@@ -21,5 +21,5 @@
 #include "skse/GameRTTI.h"
 #include "skse/GameTypes.h"
 
-// Header-only INI parser (fetched automatically into extern/simpleini)
+// Header-only INI parser (fetched into plugin folder by build.yml)
 #include "SimpleIni.h"
