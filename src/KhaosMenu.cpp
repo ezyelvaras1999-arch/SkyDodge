@@ -6,7 +6,7 @@
 namespace SkyDodgeLE {
 
     static void OnConfigChanged() {
-        Config::Get().Load();
+        Config::Get().Load(KhaosHost::IniPathBuf());
     }
 
     static void OnRecoverGame() {
@@ -31,13 +31,33 @@ namespace SkyDodgeLE {
         KhaosHost::WriteIniI("OrbitDodge", "EnableOrbitDodge", 1);
         KhaosHost::WriteIniI("DodgeAttack", "EnableNativeDodgeAttack", 1);
         KhaosHost::WriteIniI("NPCAI", "EnableNPCDodge", 1);
-        Config::Get().Load();
+        Config::Get().Load(KhaosHost::IniPathBuf());
+    }
+
+    static void OnFrameTick() {
+        static DWORD s_lastTick = 0;
+        static volatile LONG s_loggedTick = 0;
+        const DWORD now = GetTickCount();
+        if (s_lastTick == 0) {
+            s_lastTick = now;
+            return;
+        }
+        float dt = (now - s_lastTick) * 0.001f;
+        s_lastTick = now;
+        if (dt < 0.0f) dt = 0.0f;
+        if (dt > 0.1f) dt = 0.1f;
+
+        if (InterlockedCompareExchange(&s_loggedTick, 1, 0) == 0) {
+            _MESSAGE("SkyDodgeLE: Present frame tick active (gameplay updates running).");
+        }
+        DodgeController::Get().Update(dt);
     }
 
     void KhaosMenu::Init(const char* iniPath) {
         KhaosHost::SetIniPath(iniPath);
         KhaosHost::SetCallbacks(&OnConfigChanged, &OnRecoverGame, &OnApplyProfile, &OnResetDefaults,
             [](const char* msg) { _MESSAGE("%s", msg); });
+        KhaosHost::SetFrameTickCallback(&OnFrameTick);
         _MESSAGE("SkyDodgeLE: KHA-OS API v2 initialized (ini=%s).", iniPath ? iniPath : "");
     }
 
@@ -69,14 +89,10 @@ extern "C" {
     }
 
     void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height) {
-        static DWORD s_lastTick = GetTickCount();
-        const DWORD now = GetTickCount();
-        float dt = (now - s_lastTick) * 0.001f;
-        s_lastTick = now;
-        if (dt < 0.0f) dt = 0.0f;
-        if (dt > 0.1f) dt = 0.1f;
-        SkyDodgeLE::DodgeController::Get().Update(dt);
-
+        static volatile LONG s_logged = 0;
+        if (KhaosHost::IsMenuOpen() && InterlockedCompareExchange(&s_logged, 1, 0) == 0) {
+            _MESSAGE("KHA-OS: first RenderFrame (%dx%d)", width, height);
+        }
         KhaosHost::RenderFrame(hwnd, device, width, height);
     }
 

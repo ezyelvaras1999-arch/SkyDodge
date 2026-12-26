@@ -17,11 +17,11 @@ namespace SkyDodgeLE {
         }
     }
 
-    bool Config::Load() {
+    bool Config::Load(const char* explicitPath) {
         CSimpleIniA ini;
         ini.SetUnicode();
 
-        const char* path = "Data/SKSE/Plugins/SkyDodgeLE.ini";
+        const char* path = (explicitPath && explicitPath[0]) ? explicitPath : "Data/SKSE/Plugins/SkyDodgeLE.ini";
         if (ini.LoadFile(path) < 0) {
             _WARNING("SkyDodgeLE: could not load %s, using defaults.", path);
             return false;
@@ -104,6 +104,8 @@ namespace SkyDodgeLE {
         s.blacklistKeywords = ini.GetValue("NPCAI", "BlacklistKeywords", "");
 
         s.logLevel = static_cast<int>(ini.GetLongValue("Debug", "LogLevel", s.logLevel));
+        _MESSAGE("SkyDodgeLE: config loaded (profile=%s, iFrameMode=%d, stepDefault=%d, key=%u, sprintTap=%d).",
+            s.eventProfileName.c_str(), s.iFrameMode, s.stepDodgeDefault ? 1 : 0, s.dodgeKeyKeyboard, s.enableSprintTap ? 1 : 0);
         return true;
     }
 

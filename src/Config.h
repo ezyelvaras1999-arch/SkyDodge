@@ -94,7 +94,7 @@ namespace SkyDodgeLE {
     class Config {
     public:
         static Config& Get();
-        bool Load();
+        bool Load(const char* explicitPath = nullptr);
         bool SwitchProfileRuntime(const std::string& profileFile);
         static const char* ProfileFileByIndex(int index);
         const Settings& Data() const { return m_settings; }

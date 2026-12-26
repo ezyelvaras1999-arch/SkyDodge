@@ -30,12 +30,18 @@ namespace KhaosHost
 		IntFn	onApplyProfile;
 		VoidFn	onResetDefaults;
 		LogFn	onLog;
+		VoidFn	onFrameTick;
 	};
 
 	inline Callbacks & Cbs()
 	{
-		static Callbacks s = { nullptr, nullptr, nullptr, nullptr, nullptr };
+		static Callbacks s = { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr };
 		return s;
+	}
+
+	inline void SetFrameTickCallback(VoidFn fn)
+	{
+		Cbs().onFrameTick = fn;
 	}
 
 	inline volatile LONG & HostedFlag() { static volatile LONG s = 0; return s; }
@@ -1643,7 +1649,12 @@ namespace KhaosHost
 		if(!InHudPresent() && dev)
 		{
 			InHudPresent() = true;
-			__try { RenderHudIndependent(dev); } __except(EXCEPTION_EXECUTE_HANDLER) {}
+			__try
+			{
+				if(Cbs().onFrameTick) Cbs().onFrameTick();
+				RenderHudIndependent(dev);
+			}
+			__except(EXCEPTION_EXECUTE_HANDLER) {}
 			InHudPresent() = false;
 		}
 		return OrigPresent() ? OrigPresent()(dev, src, dst, hwnd, dirty) : D3D_OK;

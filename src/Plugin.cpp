@@ -53,36 +53,73 @@ namespace {
         }
     }
 
-    // Verify HandleHealthDamage prologue (0x006E4700) for safe iFrameMode=0 hook readiness
-    void CheckHealthDamageSignature() {
+    // Real Actor::HandleHealthDamage vtable hook (zero HP restore: pre-hit immunity for iFrameMode == 0)
+    // Verified TESV.exe 1.9.32.0.8 slots from NahIDWin-2-main
+    typedef void (__thiscall *HealthDamageFn)(Actor*, Actor*, float);
+    static HealthDamageFn g_origHD[3] = { nullptr, nullptr, nullptr };
+    static bool g_hdInstalled = false;
+
+    static void HandleHealthDamageHook(int slot, Actor* target, Actor* attacker, float amount) {
+        if (target && amount < 0.0f && SkyDodgeLE::Config::Get().Data().iFrameMode == 0) {
+            if (SkyDodgeLE::IFrameManager::Get().IsActorInIFrame(target->formID)) {
+                _MESSAGE("SkyDodgeLE: iFrame blocked hit (target=%08X amount=%.2f).", target->formID, amount);
+                return;
+            }
+        }
+        if (g_origHD[slot]) {
+            g_origHD[slot](target, attacker, amount);
+        }
+    }
+
+    void __fastcall HookHD_Actor(Actor* self, void*, Actor* attacker, float amount)     { HandleHealthDamageHook(0, self, attacker, amount); }
+    void __fastcall HookHD_Character(Actor* self, void*, Actor* attacker, float amount) { HandleHealthDamageHook(1, self, attacker, amount); }
+    void __fastcall HookHD_Player(Actor* self, void*, Actor* attacker, float amount)    { HandleHealthDamageHook(2, self, attacker, amount); }
+
+    bool InstallHDSlot(UInt32 addr, int idx, void* hookFn) {
+        DWORD oldProt = 0;
+        if (!VirtualProtect(reinterpret_cast<void*>(addr), sizeof(void*), PAGE_READWRITE, &oldProt)) return false;
+        g_origHD[idx] = *reinterpret_cast<HealthDamageFn*>(addr);
+        *reinterpret_cast<void**>(addr) = hookFn;
+        VirtualProtect(reinterpret_cast<void*>(addr), sizeof(void*), oldProt, &oldProt);
+        return g_origHD[idx] != nullptr;
+    }
+
+    void InstallHealthDamageHooks() {
         static const unsigned char kExpect[16] = {
             0x51,0x56,0x8B,0xF1,0x8B,0x06,0x8B,0x90,0x64,0x02,0x00,0x00,0x6A,0x00,0xFF,0xD2
         };
         unsigned char have[16] = { 0 };
         __try {
             memcpy(have, reinterpret_cast<void*>(0x006E4700), sizeof(have));
-            if (memcmp(have, kExpect, sizeof(kExpect)) == 0) {
-                _MESSAGE("SkyDodgeLE: HandleHealthDamage 0x006E4700 signature verified (ready for pre-hit iFrames).");
-            } else {
-                _WARNING("SkyDodgeLE: HandleHealthDamage signature mismatch.");
+            if (memcmp(have, kExpect, sizeof(kExpect)) != 0) {
+                _WARNING("SkyDodgeLE: HandleHealthDamage signature mismatch - hook NOT installed.");
+                return;
             }
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            _WARNING("SkyDodgeLE: HandleHealthDamage read failed.");
+            _WARNING("SkyDodgeLE: HandleHealthDamage read failed - hook NOT installed.");
+            return;
         }
+        const bool a = InstallHDSlot(0x010D00C8, 0, reinterpret_cast<void*>(&HookHD_Actor));
+        const bool c = InstallHDSlot(0x010D1AE0, 1, reinterpret_cast<void*>(&HookHD_Character));
+        const bool p = InstallHDSlot(0x010D2428, 2, reinterpret_cast<void*>(&HookHD_Player));
+        g_hdInstalled = a && c && p;
+        _MESSAGE("SkyDodgeLE: HandleHealthDamage vtable hooks %s (Actor=%d Char=%d Player=%d).",
+            g_hdInstalled ? "INSTALLED" : "PARTIAL", a ? 1 : 0, c ? 1 : 0, p ? 1 : 0);
     }
 
     void OnMessage(SKSEMessagingInterface::Message* msg) {
         if (!msg) return;
         if (msg->type == SKSEMessagingInterface::kMessage_DataLoaded) {
-            SkyDodgeLE::Config::Get().Load();
+            SkyDodgeLE::Config::Get().Load(g_iniPath);
             SkyDodgeLE::InputHandler::Get().Register();
             InstallPlayerAnimGraphHook();
-            CheckHealthDamageSignature();
+            InstallHealthDamageHooks();
             const bool phOk = KhaosHost::InstallPresentHookFromDummy();
-            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, presentHook=%d).",
+            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, presentHook=%d, hdHook=%d).",
                 SkyDodgeLE::Config::Get().Data().eventProfileName.c_str(),
                 SkyDodgeLE::Config::Get().Data().iFrameMode,
-                phOk ? 1 : 0);
+                phOk ? 1 : 0,
+                g_hdInstalled ? 1 : 0);
         }
     }
 }
@@ -95,7 +132,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 6;
+        info->version = 7;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -115,7 +152,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.6 loaded (script-free, Win32, KHA-OS API v2, real 1.9.32.0 hooks).");
+        _MESSAGE("SkyDodgeLE v0.7 loaded (script-free, Win32, KHA-OS API v2, real Present tick + pre-hit iFrames).");
         return true;
     }
 }
