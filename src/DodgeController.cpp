@@ -2,13 +2,13 @@
 #include "Config.h"
 #include "IFrameManager.h"
 #include "InputHandler.h"
+#include "NPCDodgeAI.h"
 
 namespace SkyDodgeLE {
 
     namespace {
         constexpr UInt32 kActorValue_Stamina = 26;
 
-        // Matches NahIDWin.cpp: ActorValueOwner vfunc 6 (modifier 2 = damage/restore)
         void RestoreAV(Actor* actor, UInt32 av, float delta) {
             if (!actor) return;
             __try {
@@ -28,14 +28,15 @@ namespace SkyDodgeLE {
     void DodgeController::Update(float deltaSec) {
         InputHandler::Get().Update(deltaSec);
         IFrameManager::Get().Update(deltaSec);
+        NPCDodgeAI::Get().Update(deltaSec);
 
         PlayerCharacter* player = *g_thePlayer;
         if (!player) return;
 
         if (m_playerState != DodgeState::Idle) {
             m_stateElapsed += deltaSec;
-            if (Config::Get().Data().enableOrbitDodge) {
-                ApplyOrbitDisplacement(player, m_activeDir8, deltaSec);
+            if (m_stateElapsed >= Config::Get().Data().watchdogMaxSeconds) {
+                NotifyDodgeStop(player);
             }
         }
 
@@ -48,16 +49,10 @@ namespace SkyDodgeLE {
     }
 
     bool DodgeController::TryExecuteDodge(Actor* actor, int dir8, float dirX, float dirY, int dodgeType, bool isNPC) {
-        if (!actor || !CanDodge(actor, dodgeType, isNPC)) {
-            return false;
-        }
+        if (!actor || !CanDodge(actor, dodgeType, isNPC)) return false;
 
         const auto& cfg = Config::Get().Data();
         const int clampedDir = std::clamp(dir8, 0, 7);
-
-        if (!isNPC && cfg.autoDetectWeaponProfile) {
-            AutoDetectProfileForWeapon(actor);
-        }
 
         if (cfg.interruptSpellCast) {
             BDIInterface::SendGraphEvent(actor, "CastStop");
@@ -71,7 +66,6 @@ namespace SkyDodgeLE {
         DodgeGraphVars vars;
         vars.inDodge = true;
         vars.isStepDodge = (dodgeType == 0);
-        vars.isPerfDodge = false;
         vars.dodgeDir8 = clampedDir;
         vars.dodgeDirX = dirX;
         vars.dodgeDirY = dirY;
@@ -80,18 +74,13 @@ namespace SkyDodgeLE {
 
         float iStart = cfg.stepIFrameStart;
         float iDur = cfg.stepIFrameDuration;
-        if (dodgeType == 1) {
-            iStart = cfg.rollIFrameStart;
-            iDur = cfg.rollIFrameDuration;
-        } else if (dodgeType == 2) {
-            iStart = cfg.dashIFrameStart;
-            iDur = cfg.dashIFrameDuration;
-        }
+        if (dodgeType == 1) { iStart = cfg.rollIFrameStart; iDur = cfg.rollIFrameDuration; }
+        else if (dodgeType == 2) { iStart = cfg.dashIFrameStart; iDur = cfg.dashIFrameDuration; }
         IFrameManager::Get().Activate(actor, iStart, iDur);
 
         const char* ev = ResolveEventForDirection(clampedDir);
-        BDIInterface::SendGraphEvent(actor, ev);
-        BDIInterface::SendGraphEvent(actor, "Dodged");
+        const bool ok = BDIInterface::SendGraphEvent(actor, ev);
+        _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' accepted=%d mode=%d", clampedDir, ev, ok ? 1 : 0, cfg.iFrameMode);
 
         if (!isNPC) {
             m_playerState = (dodgeType == 1) ? DodgeState::Roll :
@@ -120,22 +109,22 @@ namespace SkyDodgeLE {
         const auto& cfg = Config::Get().Data();
         if (!actor || !cfg.enableNativeDodgeAttack) return;
         if (m_stateElapsed < cfg.attackDelay) return;
-
         m_playerState = DodgeState::DodgeAttack;
         BDIInterface::SendGraphEvent(actor, isPowerAttack ? "powerAttackStart" : "attackStart");
+    }
+
+    void DodgeController::ForceReset() {
+        IFrameManager::Get().ClearAll();
+        m_playerState = DodgeState::Idle;
+        m_stateElapsed = 0.0f;
+        m_chainCount = 0;
     }
 
     bool DodgeController::CanDodge(Actor* actor, int dodgeType, bool isNPC) const {
         if (!actor) return false;
         const auto& cfg = Config::Get().Data();
-
-        if (!isNPC && InputHandler::IsAnyMenuOpen()) {
-            return false;
-        }
-
-        if (!isNPC && !cfg.allowDodgeWithWeaponSheathed && !actor->actorState.IsWeaponDrawn()) {
-            return false;
-        }
+        if (!isNPC && InputHandler::IsAnyMenuOpen()) return false;
+        if (!isNPC && !cfg.allowDodgeWithWeaponSheathed && !actor->actorState.IsWeaponDrawn()) return false;
 
         if (!isNPC && m_playerState != DodgeState::Idle) {
             if (!cfg.enableMultiDodge || m_chainCount >= cfg.maxMultiDodges || m_stateElapsed < cfg.multiDodgeDelay) {
@@ -144,50 +133,27 @@ namespace SkyDodgeLE {
         }
 
         const float currentStamina = actor->actorValueOwner.GetCurrent(kActorValue_Stamina);
-        const float cost = ComputeStaminaCost(actor, dodgeType, isNPC);
-        if (currentStamina < cost) {
-            return false;
-        }
-
-        return true;
+        return currentStamina >= ComputeStaminaCost(actor, dodgeType, isNPC);
     }
 
     float DodgeController::ComputeStaminaCost(Actor* actor, int dodgeType, bool isNPC) const {
         const auto& cfg = Config::Get().Data();
         float raw = (dodgeType == 1) ? cfg.staminaCostRoll :
                     (dodgeType == 2) ? cfg.staminaCostDash : cfg.staminaCostStep;
-
         if (cfg.useStaminaPercent && actor) {
-            const float maxSta = actor->actorValueOwner.GetMaximum(kActorValue_Stamina);
-            raw = maxSta * (raw / 100.0f);
+            raw = actor->actorValueOwner.GetMaximum(kActorValue_Stamina) * (raw / 100.0f);
         }
-
-        if (isNPC && cfg.scaleStaminaByArmorWeight) {
-            // Optional hook: scale cost up for heavy armor NPCs to avoid roll spam.
-        }
+        (void)isNPC;
         return raw;
     }
 
     const char* DodgeController::ResolveEventForDirection(int dir8) const {
         const auto& cfg = Config::Get().Data();
         const int idx = std::clamp(dir8, 0, 7);
-        const bool isDiagonal = (idx % 2 == 1);
-
-        if (isDiagonal && cfg.diagonalFallbackMode == 2) {
+        if ((idx % 2 == 1) && cfg.diagonalFallbackMode == 2) {
             return cfg.fallbackProfile.dirEvents[idx].c_str();
         }
         return cfg.profile.dirEvents[idx].c_str();
-    }
-
-    void DodgeController::AutoDetectProfileForWeapon(Actor* actor) {
-        if (!actor) return;
-        // Wired via ActorProcessManager equipped-hand inspection in next step
-        // (avoids pulling unlinked Actor::GetEquippedObject from GameReferences.cpp).
-    }
-
-    void DodgeController::ApplyOrbitDisplacement(Actor* actor, int dir8, float deltaSec) {
-        if (!actor || (dir8 != 2 && dir8 != 6)) return;
-        (void)deltaSec;
     }
 
 }

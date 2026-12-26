@@ -4,17 +4,16 @@
 namespace SkyDodgeLE {
 
     struct EventProfile {
-        std::string name = "tk_dodge.ini";
+        std::string name = "tudm.ini";
         std::string dirEvents[8]{
-            "TKDodgeForward", "TKDodgeForward", "TKDodgeRight", "TKDodgeBack",
-            "TKDodgeBack",    "TKDodgeBack",    "TKDodgeLeft",  "TKDodgeForward"
+            "DodgeBack", "DodgeRight", "DodgeRight", "DodgeBack",
+            "DodgeBack", "DodgeLeft",  "DodgeLeft",  "DodgeLeft"
         };
-        std::string stopEvent = "TKDodgeStop";
-        std::string stepVar = "bIsStepDodge";
+        std::string stopEvent = "DodgeStop";
+        std::string stepVar = "DodgeID";
     };
 
     struct Settings {
-        // Controls
         std::uint32_t dodgeKeyKeyboard = 56;
         std::uint32_t dodgeKeyGamepad = 0;
         bool enableSprintTap = true;
@@ -23,13 +22,12 @@ namespace SkyDodgeLE {
         float doubleTapWindow = 0.28f;
         float inputBufferTime = 0.20f;
 
-        // Dodge
         bool stepDodgeDefault = true;
         bool enableDodgeInPlace = true;
-        int defaultDirection = 4; // 4 = Back
+        int defaultDirection = 4;
         bool enable8WayDodge = true;
-        int directionMode = 0;            // 0=Input, 1=Camera, 2=Character, 3=Original
-        int diagonalFallbackMode = 0;     // 0=4-way, 1=same profile generic, 2=fallback profile
+        int directionMode = 0;
+        int diagonalFallbackMode = 0;
         std::string fallbackProfileName = "tk_dodge.ini";
         bool enableMultiDodge = true;
         int maxMultiDodges = 2;
@@ -46,8 +44,7 @@ namespace SkyDodgeLE {
         bool noStaminaRegenDuringDodge = true;
         std::string requiredPerk;
 
-        // IFrames (NO HP restore)
-        int iFrameMode = 0; // 0 = pre-hit immunity, 1 = temporary SetGhost
+        int iFrameMode = 0;
         float stepIFrameStart = 0.02f;
         float stepIFrameDuration = 0.28f;
         float rollIFrameStart = 0.04f;
@@ -58,22 +55,20 @@ namespace SkyDodgeLE {
         float perfectDodgeWindow = 0.16f;
         float watchdogMaxSeconds = 1.25f;
 
-        // Orbit Dodge
         bool enableOrbitDodge = true;
         float speedMultForward = 1.00f;
         float speedMultSide = 1.05f;
         float speedMultBackward = 1.00f;
         bool analogDodge = false;
 
-        // Dodge Attack
         bool enableNativeDodgeAttack = true;
         float attackDelay = 0.42f;
         std::uint32_t powerAttackKeyboard = 45;
         std::uint32_t powerAttackGamepad = 0;
         bool bowQuickReady = true;
 
-        // Compatibility (incl. Super Dodge dynamic switching)
-        std::string eventProfileName = "tk_dodge.ini";
+        int eventProfileIndex = 2;
+        std::string eventProfileName = "tudm.ini";
         bool enableDynamicSystemSwitch = true;
         bool autoDetectWeaponProfile = true;
         bool enableBDI = true;
@@ -81,7 +76,6 @@ namespace SkyDodgeLE {
         EventProfile profile;
         EventProfile fallbackProfile;
 
-        // NPC AI
         bool enableNPCDodge = true;
         int npcTickMs = 100;
         float minThreatRange = 60.0f;
@@ -94,7 +88,6 @@ namespace SkyDodgeLE {
         std::string blacklistPerks;
         std::string blacklistKeywords;
 
-        // Debug
         int logLevel = 2;
     };
 
@@ -103,6 +96,7 @@ namespace SkyDodgeLE {
         static Config& Get();
         bool Load();
         bool SwitchProfileRuntime(const std::string& profileFile);
+        static const char* ProfileFileByIndex(int index);
         const Settings& Data() const { return m_settings; }
 
     private:

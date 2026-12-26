@@ -4,7 +4,7 @@
 namespace SkyDodgeLE {
 
     // Strictly NO HP restore.
-    //   mode 0 = Pre-hit immunity (zero damage + stagger before HP subtraction)
+    //   mode 0 = Pre-hit immunity via Actor::HandleHealthDamage hook (0x006E4700)
     //   mode 1 = Temporary SetGhost flag (TUDM-style) with failsafe watchdog
     class IFrameManager {
     public:
@@ -12,6 +12,7 @@ namespace SkyDodgeLE {
 
         void Activate(Actor* actor, float startDelaySec, float durationSec);
         void Clear(Actor* actor);
+        void ClearAll();
         void Update(float deltaSec);
 
         bool IsActorInIFrame(std::uint32_t formID) const;

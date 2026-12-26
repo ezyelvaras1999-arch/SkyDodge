@@ -1,16 +1,17 @@
-# SkyDodgeLE v0.2
+# SkyDodgeLE v0.6
 
-Plugin SKSE **script-free** para **Skyrim LE (1.9.32.0, SKSE 1.7.3, Win32/x86)** unindo o melhor de **Super Dodge (TK Dodge & DMCO in One)**, **Dodge for All**, **Orbit Dodge And Attack**, **TK Dodge RE/Redux**, **DMCO** e **TUDM**, com suporte nativo a **OAR**, **BDI** e **Keytrace LE**.
+Plugin SKSE **script-free** para **Skyrim LE (1.9.32.0, SKSE 1.7.3, Win32/x86)** com **menu KHA-OS API v2 completo** (D3D9 puro sincronizado com o tema do `KHAOS.dll`), suporte a **TUDM real**, **TK Dodge**, **DMCO**, **Dodge for All**, **Orbit Dodge And Attack** e **Super Dodge** (troca dinâmica de perfil), **zero restauração de HP**.
 
-## O que mudou na v0.2
+## Workflows no GitHub (sem push automático)
 
-- **Build automático no GitHub Actions**: `.github/workflows/build.yml` agora clona automaticamente `https://github.com/Amelinyaa/SKSE.git` (SKSE 1.7.3) e baixa o `SimpleIni.h` — não precisa mais copiar nada para `extern/`.
-- **Chamadas reais do SKSE 1.7.3 preenchidas**:
-  - `InputHandler`: sink real em `InputEventDispatcher::GetSingleton()`, suporte a teclado/gamepad, Sprint tap/double-tap, *input buffer* e preservação de `m_lastDir8`.
-  - `BDIInterface`: `actor->animGraphHolder.NotifyAnimationGraph` e `SetAnimationVariableBool/Int/Float` para BDI/OAR/Keytrace.
-  - `DodgeController`: uso de `*g_thePlayer`, `MenuManager::IsInMenuMode()`, `actorState.IsWeaponDrawn()`, checagem/consumo de stamina via `actorValueOwner`, *multi-dodge* e troca dinâmica de perfil (`Super Dodge` style).
-  - `IFrameManager`: `iFrameMode = 0` (imunidade pré-hit, sem HP restore) e `iFrameMode = 1` (`SetGhost` via flag de `TESActorBase` com watchdog).
+Ambos usam `on: workflow_dispatch:` (rode manualmente na aba **Actions**):
+- `.github/workflows/build-KHA_OS.yml` -> gera `SkyDodgeLE-KHA_OS`
+- `.github/workflows/build-MCM.yml` -> vertente SkyUI / MCM
 
-## Observação antes do uso em jogo
+## Hooks e exports incluídos
 
-O `CMakeLists.txt` já aponta para os headers do SKSE 1.7.3, mas para o primeiro build completo no GitHub pode ser necessário ajustar algum nome de método/offset menor da versão do espelho `Amelinyaa/SKSE` e adicionar o trampoline x86 de per-frame update (`PlayerCharacter::Update`) + hook pré-hit para `iFrameMode = 0`.
+- **Exports KHA-OS API v2** (`src/exports.def`): `KHAOS_Query`, `KHAOS_SetHosted`, `KHAOS_ToggleMenu`, `KHAOS_IsMenuOpen`, `KHAOS_RenderFrame`, `KHAOS_ProcessWndProc`.
+- **`NotifyAnimationGraph`**: chamada direta em `holder = (UInt8*)actor + 0x20`, vtable slot `1`.
+- **`BSAnimationGraphEvent`**: hook no slot `0x010D2008` do player (`TKDodgeStop`, `DodgeStop`, `DfA_DodgeStop`, `TUDM_DodgeStop`).
+- **`HandleHealthDamage` (`0x006E4700`)**: assinatura verificada na carga para imunidade pré-hit (`iFrameMode = 0`).
+- **Loop por frame**: acionado via `KHAOS_RenderFrame` / hook `Present` D3D9.

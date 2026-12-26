@@ -1,27 +1,86 @@
 #include "KhaosMenu.h"
 #include "Config.h"
+#include "DodgeController.h"
+#include "KhaosHost.h"
 
 namespace SkyDodgeLE {
 
-    void KhaosMenu::Register(PluginHandle handle, SKSEMessagingInterface* messaging) {
-        if (!messaging) {
-            return;
+    static void OnConfigChanged() {
+        Config::Get().Load();
+    }
+
+    static void OnRecoverGame() {
+        DodgeController::Get().ForceReset();
+        _MESSAGE("SkyDodgeLE (KHA-OS): dodge state and i-frame flags cleared.");
+    }
+
+    static void OnApplyProfile(int profileIndex) {
+        const char* file = Config::ProfileFileByIndex(profileIndex);
+        KhaosHost::WriteIniI("Compatibility", "EventProfileIndex", profileIndex);
+        WritePrivateProfileStringA("Compatibility", "EventProfile", file, KhaosHost::IniPathBuf());
+        Config::Get().SwitchProfileRuntime(file);
+    }
+
+    static void OnResetDefaults() {
+        KhaosHost::WriteIniI("Compatibility", "EventProfileIndex", 2);
+        WritePrivateProfileStringA("Compatibility", "EventProfile", "tudm.ini", KhaosHost::IniPathBuf());
+        KhaosHost::WriteIniI("Dodge", "StepDodgeDefault", 1);
+        KhaosHost::WriteIniI("IFrames", "iFrameMode", 0);
+        KhaosHost::WriteIniF("IFrames", "StepIFrameDuration", 0.28f);
+        KhaosHost::WriteIniF("IFrames", "RollIFrameDuration", 0.36f);
+        KhaosHost::WriteIniI("OrbitDodge", "EnableOrbitDodge", 1);
+        KhaosHost::WriteIniI("DodgeAttack", "EnableNativeDodgeAttack", 1);
+        KhaosHost::WriteIniI("NPCAI", "EnableNPCDodge", 1);
+        Config::Get().Load();
+    }
+
+    void KhaosMenu::Init(const char* iniPath) {
+        KhaosHost::SetIniPath(iniPath);
+        KhaosHost::SetCallbacks(&OnConfigChanged, &OnRecoverGame, &OnApplyProfile, &OnResetDefaults,
+            [](const char* msg) { _MESSAGE("%s", msg); });
+        _MESSAGE("SkyDodgeLE: KHA-OS API v2 initialized (ini=%s).", iniPath ? iniPath : "");
+    }
+
+}
+
+// ---- KHA-OS API v2 exports (required by KHAOS.dll)
+extern "C" {
+    bool KHAOS_Query(KHAOS_PluginInfo* out) {
+        const bool ok = KhaosHost::Query(out);
+        static volatile LONG s_logged = 0;
+        if (InterlockedCompareExchange(&s_logged, 1, 0) == 0) {
+            _MESSAGE("KHA-OS: Query called (ok=%d api=%u)", (int)ok, out ? out->apiVersion : 0u);
         }
-        // Listen for KHA-OS Protocol hub messages (optional dependency).
-        messaging->RegisterListener(handle, "KHAOS", OnKhaosMessage);
-        _MESSAGE("SkyDodgeLE: KHA-OS listener registered.");
+        return ok;
     }
 
-    void KhaosMenu::OnKhaosMessage(SKSEMessagingInterface::Message* msg) {
-        if (!msg) return;
-        // Placeholder handler for KHA-OS live menu sync / INI reload requests.
-        // Exposed controls to bind when KHA-OS SDK header/message IDs are attached:
-        //   - EventProfile (tk_dodge.ini / dmco.ini / tudm.ini / dodge_for_all.ini)
-        //   - iFrameMode (0 = pre-hit immunity, 1 = temporary SetGhost)
-        //   - StepDodgeDefault, EnableOrbitDodge, EnableNativeDodgeAttack
-        //   - StaminaCostStep/Roll/Dash, EnableNPCDodge, BaseDodgeChance
-        //   - Reload INI button -> Config::Get().Load()
-        _MESSAGE("SkyDodgeLE: received KHA-OS message type=%u len=%u", msg->type, msg->dataLen);
+    void KHAOS_SetHosted(bool hosted) {
+        KhaosHost::SetHosted(hosted);
+        _MESSAGE("KHA-OS: SetHosted(%d)", (int)hosted);
     }
 
+    void KHAOS_ToggleMenu() {
+        KhaosHost::ToggleMenu();
+        _MESSAGE("KHA-OS: ToggleMenu -> open=%d", (int)KhaosHost::IsMenuOpen());
+    }
+
+    bool KHAOS_IsMenuOpen() {
+        return KhaosHost::IsMenuOpen();
+    }
+
+    void KHAOS_RenderFrame(void* hwnd, void* device, int width, int height) {
+        static DWORD s_lastTick = GetTickCount();
+        const DWORD now = GetTickCount();
+        float dt = (now - s_lastTick) * 0.001f;
+        s_lastTick = now;
+        if (dt < 0.0f) dt = 0.0f;
+        if (dt > 0.1f) dt = 0.1f;
+        SkyDodgeLE::DodgeController::Get().Update(dt);
+
+        KhaosHost::RenderFrame(hwnd, device, width, height);
+    }
+
+    bool KHAOS_ProcessWndProc(void* hwnd, unsigned int msg, uintptr_t wParam, intptr_t lParam) {
+        return KhaosHost::ProcessWndProc(hwnd, msg, wParam, lParam);
+    }
 }

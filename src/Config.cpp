@@ -7,6 +7,16 @@ namespace SkyDodgeLE {
         return instance;
     }
 
+    const char* Config::ProfileFileByIndex(int index) {
+        switch (index) {
+            case 0: return "tk_dodge.ini";
+            case 1: return "dmco.ini";
+            case 2: return "tudm.ini";
+            case 3: return "dodge_for_all.ini";
+            default: return "tudm.ini";
+        }
+    }
+
     bool Config::Load() {
         CSimpleIniA ini;
         ini.SetUnicode();
@@ -18,8 +28,6 @@ namespace SkyDodgeLE {
         }
 
         auto& s = m_settings;
-
-        // Controls
         s.dodgeKeyKeyboard = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeKeyKeyboard", s.dodgeKeyKeyboard));
         s.dodgeKeyGamepad = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeKeyGamepad", s.dodgeKeyGamepad));
         s.enableSprintTap = ini.GetBoolValue("Controls", "EnableSprintTap", s.enableSprintTap);
@@ -28,7 +36,6 @@ namespace SkyDodgeLE {
         s.doubleTapWindow = static_cast<float>(ini.GetDoubleValue("Controls", "DoubleTapWindow", s.doubleTapWindow));
         s.inputBufferTime = static_cast<float>(ini.GetDoubleValue("Controls", "InputBufferTime", s.inputBufferTime));
 
-        // Dodge
         s.stepDodgeDefault = ini.GetBoolValue("Dodge", "StepDodgeDefault", s.stepDodgeDefault);
         s.enableDodgeInPlace = ini.GetBoolValue("Dodge", "EnableDodgeInPlace", s.enableDodgeInPlace);
         s.defaultDirection = static_cast<int>(ini.GetLongValue("Dodge", "DefaultDirection", s.defaultDirection));
@@ -51,7 +58,6 @@ namespace SkyDodgeLE {
         s.noStaminaRegenDuringDodge = ini.GetBoolValue("Dodge", "NoStaminaRegenDuringDodge", s.noStaminaRegenDuringDodge);
         s.requiredPerk = ini.GetValue("Dodge", "RequiredPerk", "");
 
-        // IFrames
         s.iFrameMode = static_cast<int>(ini.GetLongValue("IFrames", "iFrameMode", s.iFrameMode));
         s.stepIFrameStart = static_cast<float>(ini.GetDoubleValue("IFrames", "StepIFrameStart", s.stepIFrameStart));
         s.stepIFrameDuration = static_cast<float>(ini.GetDoubleValue("IFrames", "StepIFrameDuration", s.stepIFrameDuration));
@@ -63,22 +69,20 @@ namespace SkyDodgeLE {
         s.perfectDodgeWindow = static_cast<float>(ini.GetDoubleValue("IFrames", "PerfectDodgeWindow", s.perfectDodgeWindow));
         s.watchdogMaxSeconds = static_cast<float>(ini.GetDoubleValue("IFrames", "WatchdogMaxSeconds", s.watchdogMaxSeconds));
 
-        // Orbit Dodge
         s.enableOrbitDodge = ini.GetBoolValue("OrbitDodge", "EnableOrbitDodge", s.enableOrbitDodge);
         s.speedMultForward = static_cast<float>(ini.GetDoubleValue("OrbitDodge", "SpeedMultForward", s.speedMultForward));
         s.speedMultSide = static_cast<float>(ini.GetDoubleValue("OrbitDodge", "SpeedMultSide", s.speedMultSide));
         s.speedMultBackward = static_cast<float>(ini.GetDoubleValue("OrbitDodge", "SpeedMultBackward", s.speedMultBackward));
         s.analogDodge = ini.GetBoolValue("OrbitDodge", "AnalogDodge", s.analogDodge);
 
-        // Dodge Attack
         s.enableNativeDodgeAttack = ini.GetBoolValue("DodgeAttack", "EnableNativeDodgeAttack", s.enableNativeDodgeAttack);
         s.attackDelay = static_cast<float>(ini.GetDoubleValue("DodgeAttack", "AttackDelay", s.attackDelay));
         s.powerAttackKeyboard = static_cast<std::uint32_t>(ini.GetLongValue("DodgeAttack", "PowerAttackKeyboard", s.powerAttackKeyboard));
         s.powerAttackGamepad = static_cast<std::uint32_t>(ini.GetLongValue("DodgeAttack", "PowerAttackGamepad", s.powerAttackGamepad));
         s.bowQuickReady = ini.GetBoolValue("DodgeAttack", "BowQuickReady", s.bowQuickReady);
 
-        // Compatibility
-        s.eventProfileName = ini.GetValue("Compatibility", "EventProfile", s.eventProfileName.c_str());
+        s.eventProfileIndex = static_cast<int>(ini.GetLongValue("Compatibility", "EventProfileIndex", s.eventProfileIndex));
+        s.eventProfileName = ini.GetValue("Compatibility", "EventProfile", ProfileFileByIndex(s.eventProfileIndex));
         s.enableDynamicSystemSwitch = ini.GetBoolValue("Compatibility", "EnableDynamicSystemSwitch", s.enableDynamicSystemSwitch);
         s.autoDetectWeaponProfile = ini.GetBoolValue("Compatibility", "AutoDetectWeaponProfile", s.autoDetectWeaponProfile);
         s.enableBDI = ini.GetBoolValue("Compatibility", "EnableBDI", s.enableBDI);
@@ -87,7 +91,6 @@ namespace SkyDodgeLE {
         LoadProfileInto(s.eventProfileName, s.profile);
         LoadProfileInto(s.fallbackProfileName, s.fallbackProfile);
 
-        // NPC AI
         s.enableNPCDodge = ini.GetBoolValue("NPCAI", "EnableNPCDodge", s.enableNPCDodge);
         s.npcTickMs = static_cast<int>(ini.GetLongValue("NPCAI", "TickMs", s.npcTickMs));
         s.minThreatRange = static_cast<float>(ini.GetDoubleValue("NPCAI", "MinThreatRange", s.minThreatRange));
@@ -105,13 +108,9 @@ namespace SkyDodgeLE {
     }
 
     bool Config::SwitchProfileRuntime(const std::string& profileFile) {
-        if (!m_settings.enableDynamicSystemSwitch) {
-            return false;
-        }
+        if (!m_settings.enableDynamicSystemSwitch) return false;
         EventProfile next;
-        if (!LoadProfileInto(profileFile, next)) {
-            return false;
-        }
+        if (!LoadProfileInto(profileFile, next)) return false;
         m_settings.profile = next;
         m_settings.eventProfileName = profileFile;
         _MESSAGE("SkyDodgeLE: switched active profile to %s.", profileFile.c_str());

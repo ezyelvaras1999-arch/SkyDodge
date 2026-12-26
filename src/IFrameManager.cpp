@@ -35,6 +35,15 @@ namespace SkyDodgeLE {
         m_entries.erase(it);
     }
 
+    void IFrameManager::ClearAll() {
+        for (auto& [id, e] : m_entries) {
+            if (e.ghostApplied && e.actor) {
+                ApplyGhost(e.actor, false);
+            }
+        }
+        m_entries.clear();
+    }
+
     void IFrameManager::Update(float deltaSec) {
         const auto& cfg = Config::Get().Data();
         for (auto it = m_entries.begin(); it != m_entries.end(); ) {
@@ -76,16 +85,14 @@ namespace SkyDodgeLE {
 
     void IFrameManager::ApplyGhost(Actor* actor, bool enable) {
         if (!actor) return;
-        // Native SetGhost flag on TESActorBase (no Papyrus call).
-        // Verify bitmask against TESV.exe 1.9.32.0 before production release.
-        auto* base = DYNAMIC_CAST(actor->baseForm, TESForm, TESActorBase);
-        if (base) {
-            constexpr UInt32 kActorBaseFlag_IsGhost = 0x20000000;
-            if (enable) {
-                base->actorData.flags |= kActorBaseFlag_IsGhost;
-            } else {
-                base->actorData.flags &= ~kActorBaseFlag_IsGhost;
+        __try {
+            auto* base = DYNAMIC_CAST(actor->baseForm, TESForm, TESActorBase);
+            if (base) {
+                constexpr UInt32 kActorBaseFlag_IsGhost = 0x20000000;
+                if (enable) base->actorData.flags |= kActorBaseFlag_IsGhost;
+                else base->actorData.flags &= ~kActorBaseFlag_IsGhost;
             }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
         }
     }
 

@@ -30,7 +30,7 @@ namespace SkyDodgeLE {
         bool m_keyS = false;
         bool m_keyA = false;
         bool m_keyD = false;
-        int m_lastDir8 = 4; // 4 = Back default (preserved on release)
+        int m_lastDir8 = 4;
     };
 
 }

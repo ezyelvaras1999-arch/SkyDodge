@@ -1,5 +1,6 @@
 #include "InputHandler.h"
 #include "Config.h"
+#include "KhaosHost.h"
 
 namespace SkyDodgeLE {
 
@@ -9,6 +10,7 @@ namespace SkyDodgeLE {
     }
 
     bool InputHandler::IsAnyMenuOpen() {
+        if (KhaosHost::IsMenuOpen()) return true;
         MenuManager* mm = MenuManager::GetSingleton();
         if (!mm) return true;
 
@@ -19,7 +21,6 @@ namespace SkyDodgeLE {
             "Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
             "Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
         };
-
         for (const char* name : kBlockingMenus) {
             BSFixedString n(name);
             if (mm->IsMenuOpen(&n)) return true;
@@ -31,8 +32,6 @@ namespace SkyDodgeLE {
         if (g_inputEventDispatcher && *g_inputEventDispatcher) {
             (*g_inputEventDispatcher)->AddEventSink(this);
             _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink.");
-        } else {
-            _WARNING("SkyDodgeLE: g_inputEventDispatcher not ready.");
         }
     }
 
@@ -42,7 +41,6 @@ namespace SkyDodgeLE {
     }
 
     void InputHandler::UpdateMovementBit(std::uint32_t keyCode, bool isDown) {
-        // Default DXScanCodes: W=17, S=31, A=30, D=32
         if (keyCode == 17) m_keyW = isDown;
         else if (keyCode == 31) m_keyS = isDown;
         else if (keyCode == 30) m_keyA = isDown;
@@ -51,19 +49,16 @@ namespace SkyDodgeLE {
 
         const int ix = (m_keyD ? 1 : 0) - (m_keyA ? 1 : 0);
         const int iy = (m_keyW ? 1 : 0) - (m_keyS ? 1 : 0);
-        if (ix == 0 && iy == 0) {
-            // Preserve m_lastDir8 during deceleration instead of snapping to forward.
-            return;
-        }
+        if (ix == 0 && iy == 0) return; // preserve m_lastDir8
 
-        if (iy > 0 && ix == 0)      m_lastDir8 = 0; // F
-        else if (iy > 0 && ix > 0)  m_lastDir8 = 1; // FR
-        else if (iy == 0 && ix > 0) m_lastDir8 = 2; // R
-        else if (iy < 0 && ix > 0)  m_lastDir8 = 3; // BR
-        else if (iy < 0 && ix == 0) m_lastDir8 = 4; // B
-        else if (iy < 0 && ix < 0)  m_lastDir8 = 5; // BL
-        else if (iy == 0 && ix < 0) m_lastDir8 = 6; // L
-        else if (iy > 0 && ix < 0)  m_lastDir8 = 7; // FL
+        if (iy > 0 && ix == 0)      m_lastDir8 = 0;
+        else if (iy > 0 && ix > 0)  m_lastDir8 = 1;
+        else if (iy == 0 && ix > 0) m_lastDir8 = 2;
+        else if (iy < 0 && ix > 0)  m_lastDir8 = 3;
+        else if (iy < 0 && ix == 0) m_lastDir8 = 4;
+        else if (iy < 0 && ix < 0)  m_lastDir8 = 5;
+        else if (iy == 0 && ix < 0) m_lastDir8 = 6;
+        else if (iy > 0 && ix < 0)  m_lastDir8 = 7;
     }
 
     EventResult InputHandler::ReceiveEvent(InputEvent** evns, InputEventDispatcher*) {
@@ -71,12 +66,10 @@ namespace SkyDodgeLE {
         if (IsAnyMenuOpen()) return kEvent_Continue;
 
         const auto& cfg = Config::Get().Data();
-
         for (InputEvent* e = *evns; e; e = e->next) {
             if (e->eventType != InputEvent::kEventType_Button) continue;
             auto* btn = static_cast<ButtonEvent*>(e);
 
-            // SKSE 1.7.3 ButtonEvent stores button value (1.0 / 0.0) in flags field (same as NahIDWin)
             float value = 0.0f;
             memcpy(&value, &btn->flags, sizeof(value));
             const bool isPressed = (value != 0.0f);
@@ -85,12 +78,9 @@ namespace SkyDodgeLE {
 
             if (btn->deviceType == kDeviceType_Keyboard) {
                 UpdateMovementBit(btn->keyMask, isPressed);
-
                 if (cfg.dodgeKeyKeyboard > 0 && btn->keyMask == cfg.dodgeKeyKeyboard && isDown) {
                     QueueDodge();
                 }
-
-                // Sprint tap / double-tap detection (default LShift = 42)
                 if ((cfg.enableSprintTap || cfg.enableDoubleTapSprint) && btn->keyMask == 42) {
                     if (isDown) {
                         if (cfg.enableDoubleTapSprint && m_lastSprintTap <= cfg.doubleTapWindow) {
@@ -120,13 +110,9 @@ namespace SkyDodgeLE {
     void InputHandler::Update(float deltaSec) {
         if (m_dodgeQueued) {
             m_bufferTimer -= deltaSec;
-            if (m_bufferTimer <= 0.0f) {
-                m_dodgeQueued = false;
-            }
+            if (m_bufferTimer <= 0.0f) m_dodgeQueued = false;
         }
-        if (m_sprintDown) {
-            m_sprintHoldTime += deltaSec;
-        }
+        if (m_sprintDown) m_sprintHoldTime += deltaSec;
         m_lastSprintTap += deltaSec;
     }
 
