@@ -8,13 +8,31 @@ namespace SkyDodgeLE {
         return instance;
     }
 
+    bool InputHandler::IsAnyMenuOpen() {
+        MenuManager* mm = MenuManager::GetSingleton();
+        if (!mm) return true;
+
+        static const char* kBlockingMenus[] = {
+            "Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu",
+            "BarterMenu", "GiftMenu", "MapMenu", "StatsMenu", "TweenMenu",
+            "Book Menu", "Dialogue Menu", "Lockpicking Menu", "Sleep/Wait Menu",
+            "Loading Menu", "MainMenu", "FavoritesMenu", "Crafting Menu",
+            "Training Menu", "RaceSex Menu", "MessageBoxMenu", "Console Native UI Menu"
+        };
+
+        for (const char* name : kBlockingMenus) {
+            BSFixedString n(name);
+            if (mm->IsMenuOpen(&n)) return true;
+        }
+        return false;
+    }
+
     void InputHandler::Register() {
-        auto* dispatcher = InputEventDispatcher::GetSingleton();
-        if (dispatcher) {
-            dispatcher->AddEventSink(this);
-            _MESSAGE("SkyDodgeLE: registered InputEventDispatcher sink.");
+        if (g_inputEventDispatcher && *g_inputEventDispatcher) {
+            (*g_inputEventDispatcher)->AddEventSink(this);
+            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink.");
         } else {
-            _WARNING("SkyDodgeLE: InputEventDispatcher singleton not ready.");
+            _WARNING("SkyDodgeLE: g_inputEventDispatcher not ready.");
         }
     }
 
@@ -50,19 +68,20 @@ namespace SkyDodgeLE {
 
     EventResult InputHandler::ReceiveEvent(InputEvent** evns, InputEventDispatcher*) {
         if (!evns || !*evns) return kEvent_Continue;
+        if (IsAnyMenuOpen()) return kEvent_Continue;
 
         const auto& cfg = Config::Get().Data();
-        auto* mm = MenuManager::GetSingleton();
-        if (mm && mm->IsInMenuMode()) {
-            return kEvent_Continue;
-        }
 
         for (InputEvent* e = *evns; e; e = e->next) {
             if (e->eventType != InputEvent::kEventType_Button) continue;
             auto* btn = static_cast<ButtonEvent*>(e);
-            const bool isDown = btn->IsDown();
-            const bool isPressed = btn->IsPressed();
-            const bool isUp = btn->IsUp();
+
+            // SKSE 1.7.3 ButtonEvent stores button value (1.0 / 0.0) in flags field (same as NahIDWin)
+            float value = 0.0f;
+            memcpy(&value, &btn->flags, sizeof(value));
+            const bool isPressed = (value != 0.0f);
+            const bool isDown    = isPressed && (btn->timer == 0.0f);
+            const bool isUp      = !isPressed && (btn->timer != 0.0f);
 
             if (btn->deviceType == kDeviceType_Keyboard) {
                 UpdateMovementBit(btn->keyMask, isPressed);

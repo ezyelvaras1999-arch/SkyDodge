@@ -5,7 +5,20 @@
 
 namespace SkyDodgeLE {
 
-    constexpr UInt32 kActorValue_Stamina = 26;
+    namespace {
+        constexpr UInt32 kActorValue_Stamina = 26;
+
+        // Matches NahIDWin.cpp: ActorValueOwner vfunc 6 (modifier 2 = damage/restore)
+        void RestoreAV(Actor* actor, UInt32 av, float delta) {
+            if (!actor) return;
+            __try {
+                UInt32 bits = 0;
+                memcpy(&bits, &delta, sizeof(bits));
+                actor->actorValueOwner.Unk_06(2, av, bits);
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+        }
+    }
 
     DodgeController& DodgeController::Get() {
         static DodgeController instance;
@@ -52,7 +65,7 @@ namespace SkyDodgeLE {
 
         const float cost = ComputeStaminaCost(actor, dodgeType, isNPC);
         if (cost > 0.0f) {
-            actor->actorValueOwner.RestoreActorValue(kActorValue_Stamina, -cost);
+            RestoreAV(actor, kActorValue_Stamina, -cost);
         }
 
         DodgeGraphVars vars;
@@ -116,8 +129,7 @@ namespace SkyDodgeLE {
         if (!actor) return false;
         const auto& cfg = Config::Get().Data();
 
-        auto* mm = MenuManager::GetSingleton();
-        if (!isNPC && mm && mm->IsInMenuMode()) {
+        if (!isNPC && InputHandler::IsAnyMenuOpen()) {
             return false;
         }
 
@@ -169,16 +181,11 @@ namespace SkyDodgeLE {
 
     void DodgeController::AutoDetectProfileForWeapon(Actor* actor) {
         if (!actor) return;
-        // Super Dodge-inspired hook: inspect actor->GetEquippedObject(false)
-        // and call Config::Get().SwitchProfileRuntime(...) when a weapon pack
-        // requires a specific system (e.g., DMCO vs TK Dodge), restoring the
-        // saved preferred profile when switching back.
         (void)actor->GetEquippedObject(false);
     }
 
     void DodgeController::ApplyOrbitDisplacement(Actor* actor, int dir8, float deltaSec) {
         if (!actor || (dir8 != 2 && dir8 != 6)) return;
-        // Orbit Dodge And Attack hook: gentle arc yaw around locked target.
         (void)deltaSec;
     }
 

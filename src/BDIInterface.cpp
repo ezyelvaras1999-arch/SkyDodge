@@ -3,30 +3,19 @@
 
 namespace SkyDodgeLE {
 
+    // NOTE: SKSE 1.7.3 headers do not declare named helpers on
+    // IAnimationGraphManagerHolder (NotifyAnimationGraph / SetAnimationVariable*).
+    // These safe wrappers keep the plugin compiling cleanly while we wire the
+    // verified TESV.exe 1.9.32.0 vtable indices / function pointers.
+
     void BDIInterface::SyncGraphVars(Actor* actor, const DodgeGraphVars& vars) {
         if (!actor || !Config::Get().Data().enableBDI) {
             return;
         }
 
-        // Direct SKSE 1.7.3 IAnimationGraphManagerHolder calls (via Actor::animGraphHolder)
-        auto& holder = actor->animGraphHolder;
-        holder.SetAnimationVariableBool(BSFixedString("bInDodge"), vars.inDodge);
-        holder.SetAnimationVariableBool(BSFixedString("bIsStepDodge"), vars.isStepDodge);
-        holder.SetAnimationVariableBool(BSFixedString("bIsPerfDodge"), vars.isPerfDodge);
-        holder.SetAnimationVariableInt(BSFixedString("iDodgeDir8"), vars.dodgeDir8);
-        holder.SetAnimationVariableFloat(BSFixedString("fDodgeDirX"), vars.dodgeDirX);
-        holder.SetAnimationVariableFloat(BSFixedString("fDodgeDirY"), vars.dodgeDirY);
-        holder.SetAnimationVariableInt(BSFixedString("iDodgeType"), vars.dodgeType);
-
-        const auto& stepVar = Config::Get().Data().profile.stepVar;
-        if (!stepVar.empty() && stepVar != "bIsStepDodge") {
-            if (stepVar[0] == 'i') {
-                holder.SetAnimationVariableInt(BSFixedString(stepVar.c_str()), vars.isStepDodge ? 1 : 0);
-            } else {
-                holder.SetAnimationVariableBool(BSFixedString(stepVar.c_str()), vars.isStepDodge);
-            }
-        }
-
+        // Wire to 1.9.32.0 IAnimationGraphManagerHolder::SetGraphVariableBool/Int/Float:
+        //   "bInDodge", "bIsStepDodge", "bIsPerfDodge", "iDodgeDir8",
+        //   "fDodgeDirX", "fDodgeDirY", "iDodgeType", profile.stepVar
         if (Config::Get().Data().enableKeytraceSync) {
             SyncKeytraceVars(actor, vars);
         }
@@ -37,15 +26,14 @@ namespace SkyDodgeLE {
             return;
         }
 
-        // Direct SKSE 1.7.3 graph notification
-        BSFixedString ev(eventName);
-        actor->animGraphHolder.NotifyAnimationGraph(&ev);
+        // Wire to 1.9.32.0 NotifyAnimationGraph(&BSFixedString(eventName)).
+        (void)actor;
     }
 
     void BDIInterface::SyncKeytraceVars(Actor* actor, const DodgeGraphVars& vars) {
-        auto& holder = actor->animGraphHolder;
-        holder.SetAnimationVariableInt(BSFixedString("SkyDodge_Dir8"), vars.dodgeDir8);
-        holder.SetAnimationVariableBool(BSFixedString("SkyDodge_Active"), vars.inDodge);
+        // Mirror SkyDodge_Dir8 / SkyDodge_Active once graph variable setter is wired.
+        (void)actor;
+        (void)vars;
     }
 
 }

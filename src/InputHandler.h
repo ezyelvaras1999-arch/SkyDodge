@@ -3,9 +3,10 @@
 
 namespace SkyDodgeLE {
 
-    class InputHandler : public BSTEventSink<InputEvent*> {
+    class InputHandler : public BSTEventSink<InputEvent> {
     public:
         static InputHandler& Get();
+        static bool IsAnyMenuOpen();
 
         void Register();
         void Update(float deltaSec);
