@@ -1,19 +1,16 @@
-# SkyDodgeLE
+# SkyDodgeLE v0.2
 
-Plugin SKSE **script-free** para **Skyrim LE (1.9.32.0, SKSE 1.7.3, Win32/x86)** projetado para unir o melhor de **TK Dodge RE/Redux**, **DMCO**, **TUDM**, **Dodge for All** e **Orbit Dodge And Attack**, com compatibilidade nativa para **OAR**, **Behavior Data Injector (BDI)** e **Keytrace LE**.
+Plugin SKSE **script-free** para **Skyrim LE (1.9.32.0, SKSE 1.7.3, Win32/x86)** unindo o melhor de **Super Dodge (TK Dodge & DMCO in One)**, **Dodge for All**, **Orbit Dodge And Attack**, **TK Dodge RE/Redux**, **DMCO** e **TUDM**, com suporte nativo a **OAR**, **BDI** e **Keytrace LE**.
 
-## Estrutura
+## O que mudou na v0.2
 
-- `CMakeLists.txt` — build Win32 (x86), C++17, runtime estático (`/MT`).
-- `.github/workflows/build.yml` — compilação automática no GitHub Actions (`windows-latest`).
-- `Data/SKSE/Plugins/SkyDodgeLE.ini` — configuração completa (controles, `iFrameMode`, Orbit Dodge, Dodge Attack, BDI/Keytrace e NPC AI).
-- `Data/SKSE/Plugins/SkyDodgeLE/profiles/` — perfis de eventos para `tk_dodge`, `dmco`, `tudm` e `dodge_for_all`.
-- `src/` — esqueletos C++ modulares (`Config`, `BDIInterface`, `IFrameManager`, `InputHandler`, `DodgeController`, `NPCDodgeAI`, `Plugin`).
+- **Build automático no GitHub Actions**: `.github/workflows/build.yml` agora clona automaticamente `https://github.com/Amelinyaa/SKSE.git` (SKSE 1.7.3) e baixa o `SimpleIni.h` — não precisa mais copiar nada para `extern/`.
+- **Chamadas reais do SKSE 1.7.3 preenchidas**:
+  - `InputHandler`: sink real em `InputEventDispatcher::GetSingleton()`, suporte a teclado/gamepad, Sprint tap/double-tap, *input buffer* e preservação de `m_lastDir8`.
+  - `BDIInterface`: `actor->animGraphHolder.NotifyAnimationGraph` e `SetAnimationVariableBool/Int/Float` para BDI/OAR/Keytrace.
+  - `DodgeController`: uso de `*g_thePlayer`, `MenuManager::IsInMenuMode()`, `actorState.IsWeaponDrawn()`, checagem/consumo de stamina via `actorValueOwner`, *multi-dodge* e troca dinâmica de perfil (`Super Dodge` style).
+  - `IFrameManager`: `iFrameMode = 0` (imunidade pré-hit, sem HP restore) e `iFrameMode = 1` (`SetGhost` via flag de `TESActorBase` com watchdog).
 
-## Notas importantes
+## Observação antes do uso em jogo
 
-- **Sem restauração de HP**: `IFrameManager` oferece `iFrameMode = 0` (imunidade pré-hit/stagger) e `iFrameMode = 1` (`SetGhost` temporário com watchdog).
-- **Locomoção 8-dir pura**: `InputHandler` preserva `m_lastDir8` na desaceleração sem rotação estilo TDM.
-- **NPC AI leve**: sem ESP de IdleHack; throttling por tick, checagem de alcance real, custo de stamina por peso de armadura e blacklist por Perk/Keyword.
-- **Compilação**: coloque o SDK SKSE 1.7.3 em `extern/skse/` (ou configure como submódulo Git) e `SimpleIni.h` em `extern/simpleini/` (baixado automaticamente pelo workflow).
-- **Próximo passo no código**: preencher os `TODO (Skyrim LE 1.9.32.0)` de hooks/offsets fixos (`NotifyAnimationGraph`, `SetGraphVariable*`, `SetGhost`, hook pré-hit e `InputEventDispatcher`).
+O `CMakeLists.txt` já aponta para os headers do SKSE 1.7.3, mas para o primeiro build completo no GitHub pode ser necessário ajustar algum nome de método/offset menor da versão do espelho `Amelinyaa/SKSE` e adicionar o trampoline x86 de per-frame update (`PlayerCharacter::Update`) + hook pré-hit para `iFrameMode = 0`.

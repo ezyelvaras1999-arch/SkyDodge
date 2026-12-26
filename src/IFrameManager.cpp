@@ -76,9 +76,17 @@ namespace SkyDodgeLE {
 
     void IFrameManager::ApplyGhost(Actor* actor, bool enable) {
         if (!actor) return;
-        // TODO (Skyrim LE 1.9.32.0): Call ActorBase/Actor SetGhost flag natively
-        // (no Papyrus VM call).
-        (void)enable;
+        // Native SetGhost flag on TESActorBase (no Papyrus call).
+        // Verify bitmask against TESV.exe 1.9.32.0 before production release.
+        auto* base = DYNAMIC_CAST(actor->baseForm, TESForm, TESActorBase);
+        if (base) {
+            constexpr UInt32 kActorBaseFlag_IsGhost = 0x20000000;
+            if (enable) {
+                base->actorData.flags |= kActorBaseFlag_IsGhost;
+            } else {
+                base->actorData.flags &= ~kActorBaseFlag_IsGhost;
+            }
+        }
     }
 
 }

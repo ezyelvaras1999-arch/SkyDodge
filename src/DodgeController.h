@@ -25,14 +25,17 @@ namespace SkyDodgeLE {
         DodgeState GetPlayerState() const { return m_playerState; }
 
     private:
-        bool CanDodge(Actor* actor, bool isNPC) const;
+        bool CanDodge(Actor* actor, int dodgeType, bool isNPC) const;
         float ComputeStaminaCost(Actor* actor, int dodgeType, bool isNPC) const;
         void ApplyOrbitDisplacement(Actor* actor, int dir8, float deltaSec);
+        const char* ResolveEventForDirection(int dir8) const;
+        void AutoDetectProfileForWeapon(Actor* actor);
 
         DodgeState m_playerState = DodgeState::Idle;
         float m_stateElapsed = 0.0f;
         int m_chainCount = 0;
         int m_activeDir8 = 4;
+        std::string m_savedPreferredProfile;
     };
 
 }

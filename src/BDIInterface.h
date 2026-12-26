@@ -3,7 +3,6 @@
 
 namespace SkyDodgeLE {
 
-    // Graph variables pushed to Behavior Data Injector / OAR / Keytrace LE
     struct DodgeGraphVars {
         bool inDodge = false;
         bool isStepDodge = true;

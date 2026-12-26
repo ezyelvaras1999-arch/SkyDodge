@@ -3,7 +3,7 @@
 
 namespace SkyDodgeLE {
 
-    // Strictly NO HP restore. Supports:
+    // Strictly NO HP restore.
     //   mode 0 = Pre-hit immunity (zero damage + stagger before HP subtraction)
     //   mode 1 = Temporary SetGhost flag (TUDM-style) with failsafe watchdog
     class IFrameManager {

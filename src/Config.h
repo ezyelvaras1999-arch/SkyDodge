@@ -4,6 +4,7 @@
 namespace SkyDodgeLE {
 
     struct EventProfile {
+        std::string name = "tk_dodge.ini";
         std::string dirEvents[8]{
             "TKDodgeForward", "TKDodgeForward", "TKDodgeRight", "TKDodgeBack",
             "TKDodgeBack",    "TKDodgeBack",    "TKDodgeLeft",  "TKDodgeForward"
@@ -27,10 +28,13 @@ namespace SkyDodgeLE {
         bool enableDodgeInPlace = true;
         int defaultDirection = 4; // 4 = Back
         bool enable8WayDodge = true;
-        int diagonalFallbackPriority = 0;
+        int directionMode = 0;            // 0=Input, 1=Camera, 2=Character, 3=Original
+        int diagonalFallbackMode = 0;     // 0=4-way, 1=same profile generic, 2=fallback profile
+        std::string fallbackProfileName = "tk_dodge.ini";
         bool enableMultiDodge = true;
         int maxMultiDodges = 2;
         float multiDodgeDelay = 0.22f;
+        bool allowChainRedirect = true;
         bool interruptSpellCast = true;
         bool allowDodgeWithWeaponSheathed = false;
         bool allowAttackCancel = true;
@@ -68,11 +72,14 @@ namespace SkyDodgeLE {
         std::uint32_t powerAttackGamepad = 0;
         bool bowQuickReady = true;
 
-        // Compatibility
+        // Compatibility (incl. Super Dodge dynamic switching)
         std::string eventProfileName = "tk_dodge.ini";
+        bool enableDynamicSystemSwitch = true;
+        bool autoDetectWeaponProfile = true;
         bool enableBDI = true;
         bool enableKeytraceSync = true;
         EventProfile profile;
+        EventProfile fallbackProfile;
 
         // NPC AI
         bool enableNPCDodge = true;
@@ -95,10 +102,11 @@ namespace SkyDodgeLE {
     public:
         static Config& Get();
         bool Load();
+        bool SwitchProfileRuntime(const std::string& profileFile);
         const Settings& Data() const { return m_settings; }
 
     private:
-        bool LoadProfile(const std::string& profileFile);
+        bool LoadProfileInto(const std::string& profileFile, EventProfile& outProfile);
         Settings m_settings;
     };
 

@@ -27,7 +27,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 1;
+        info->version = 2;
 
         if (skse->isEditor) {
             return false;
@@ -47,7 +47,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE loaded (script-free, Win32, SKSE 1.7.3).");
+        _MESSAGE("SkyDodgeLE v0.2 loaded (script-free, Win32, SKSE 1.7.3).");
         return true;
     }
 

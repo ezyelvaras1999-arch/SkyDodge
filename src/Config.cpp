@@ -33,10 +33,13 @@ namespace SkyDodgeLE {
         s.enableDodgeInPlace = ini.GetBoolValue("Dodge", "EnableDodgeInPlace", s.enableDodgeInPlace);
         s.defaultDirection = static_cast<int>(ini.GetLongValue("Dodge", "DefaultDirection", s.defaultDirection));
         s.enable8WayDodge = ini.GetBoolValue("Dodge", "Enable8WayDodge", s.enable8WayDodge);
-        s.diagonalFallbackPriority = static_cast<int>(ini.GetLongValue("Dodge", "DiagonalFallbackPriority", s.diagonalFallbackPriority));
+        s.directionMode = static_cast<int>(ini.GetLongValue("Dodge", "DirectionMode", s.directionMode));
+        s.diagonalFallbackMode = static_cast<int>(ini.GetLongValue("Dodge", "DiagonalFallbackMode", s.diagonalFallbackMode));
+        s.fallbackProfileName = ini.GetValue("Dodge", "FallbackProfile", s.fallbackProfileName.c_str());
         s.enableMultiDodge = ini.GetBoolValue("Dodge", "EnableMultiDodge", s.enableMultiDodge);
         s.maxMultiDodges = static_cast<int>(ini.GetLongValue("Dodge", "MaxMultiDodges", s.maxMultiDodges));
         s.multiDodgeDelay = static_cast<float>(ini.GetDoubleValue("Dodge", "MultiDodgeDelay", s.multiDodgeDelay));
+        s.allowChainRedirect = ini.GetBoolValue("Dodge", "AllowChainRedirect", s.allowChainRedirect);
         s.interruptSpellCast = ini.GetBoolValue("Dodge", "InterruptSpellCast", s.interruptSpellCast);
         s.allowDodgeWithWeaponSheathed = ini.GetBoolValue("Dodge", "AllowDodgeWithWeaponSheathed", s.allowDodgeWithWeaponSheathed);
         s.allowAttackCancel = ini.GetBoolValue("Dodge", "AllowAttackCancel", s.allowAttackCancel);
@@ -76,9 +79,13 @@ namespace SkyDodgeLE {
 
         // Compatibility
         s.eventProfileName = ini.GetValue("Compatibility", "EventProfile", s.eventProfileName.c_str());
+        s.enableDynamicSystemSwitch = ini.GetBoolValue("Compatibility", "EnableDynamicSystemSwitch", s.enableDynamicSystemSwitch);
+        s.autoDetectWeaponProfile = ini.GetBoolValue("Compatibility", "AutoDetectWeaponProfile", s.autoDetectWeaponProfile);
         s.enableBDI = ini.GetBoolValue("Compatibility", "EnableBDI", s.enableBDI);
         s.enableKeytraceSync = ini.GetBoolValue("Compatibility", "EnableKeytraceSync", s.enableKeytraceSync);
-        LoadProfile(s.eventProfileName);
+
+        LoadProfileInto(s.eventProfileName, s.profile);
+        LoadProfileInto(s.fallbackProfileName, s.fallbackProfile);
 
         // NPC AI
         s.enableNPCDodge = ini.GetBoolValue("NPCAI", "EnableNPCDodge", s.enableNPCDodge);
@@ -97,24 +104,39 @@ namespace SkyDodgeLE {
         return true;
     }
 
-    bool Config::LoadProfile(const std::string& profileFile) {
+    bool Config::SwitchProfileRuntime(const std::string& profileFile) {
+        if (!m_settings.enableDynamicSystemSwitch) {
+            return false;
+        }
+        EventProfile next;
+        if (!LoadProfileInto(profileFile, next)) {
+            return false;
+        }
+        m_settings.profile = next;
+        m_settings.eventProfileName = profileFile;
+        _MESSAGE("SkyDodgeLE: switched active profile to %s.", profileFile.c_str());
+        return true;
+    }
+
+    bool Config::LoadProfileInto(const std::string& profileFile, EventProfile& outProfile) {
         CSimpleIniA p;
         p.SetUnicode();
         const std::string fullPath = "Data/SKSE/Plugins/SkyDodgeLE/profiles/" + profileFile;
         if (p.LoadFile(fullPath.c_str()) < 0) {
-            _WARNING("SkyDodgeLE: profile %s not found, keeping TK fallback.", fullPath.c_str());
+            _WARNING("SkyDodgeLE: profile %s not found.", fullPath.c_str());
             return false;
         }
 
+        outProfile.name = profileFile;
         const char* keys[8] = {
             "Forward", "ForwardRight", "Right", "BackRight",
             "Back", "BackLeft", "Left", "ForwardLeft"
         };
         for (int i = 0; i < 8; ++i) {
-            m_settings.profile.dirEvents[i] = p.GetValue("Events", keys[i], m_settings.profile.dirEvents[i].c_str());
+            outProfile.dirEvents[i] = p.GetValue("Events", keys[i], outProfile.dirEvents[i].c_str());
         }
-        m_settings.profile.stopEvent = p.GetValue("Events", "Stop", m_settings.profile.stopEvent.c_str());
-        m_settings.profile.stepVar = p.GetValue("Events", "StepVar", m_settings.profile.stepVar.c_str());
+        outProfile.stopEvent = p.GetValue("Events", "Stop", outProfile.stopEvent.c_str());
+        outProfile.stepVar = p.GetValue("Events", "StepVar", outProfile.stepVar.c_str());
         return true;
     }
 

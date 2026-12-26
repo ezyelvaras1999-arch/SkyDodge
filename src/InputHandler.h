@@ -3,24 +3,33 @@
 
 namespace SkyDodgeLE {
 
-    class InputHandler {
+    class InputHandler : public BSTEventSink<InputEvent*> {
     public:
         static InputHandler& Get();
 
         void Register();
         void Update(float deltaSec);
 
-        // Returns buffered dodge press if within InputBufferTime
+        EventResult ReceiveEvent(InputEvent** evns, InputEventDispatcher* dispatcher) override;
+
         bool ConsumeDodgeRequest();
-        // Returns current 8-direction movement vector, preserving lastDir8 on release
         int GetDirection8(float& outX, float& outY);
 
     private:
+        void QueueDodge();
+        void UpdateMovementBit(std::uint32_t keyCode, bool isDown);
+
         float m_bufferTimer = 0.0f;
         float m_sprintHoldTime = 0.0f;
         float m_lastSprintTap = 999.0f;
+        bool m_sprintDown = false;
         bool m_dodgeQueued = false;
-        int m_lastDir8 = 4; // 4 = Back default
+
+        bool m_keyW = false;
+        bool m_keyS = false;
+        bool m_keyA = false;
+        bool m_keyD = false;
+        int m_lastDir8 = 4; // 4 = Back default (preserved on release)
     };
 
 }

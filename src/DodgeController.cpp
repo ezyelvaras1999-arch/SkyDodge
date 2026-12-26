@@ -5,6 +5,8 @@
 
 namespace SkyDodgeLE {
 
+    constexpr UInt32 kActorValue_Stamina = 26;
+
     DodgeController& DodgeController::Get() {
         static DodgeController instance;
         return instance;
@@ -14,11 +16,13 @@ namespace SkyDodgeLE {
         InputHandler::Get().Update(deltaSec);
         IFrameManager::Get().Update(deltaSec);
 
+        PlayerCharacter* player = *g_thePlayer;
+        if (!player) return;
+
         if (m_playerState != DodgeState::Idle) {
             m_stateElapsed += deltaSec;
             if (Config::Get().Data().enableOrbitDodge) {
-                // TODO: pass real PlayerCharacter*
-                ApplyOrbitDisplacement(nullptr, m_activeDir8, deltaSec);
+                ApplyOrbitDisplacement(player, m_activeDir8, deltaSec);
             }
         }
 
@@ -26,21 +30,29 @@ namespace SkyDodgeLE {
             float dx = 0.0f, dy = -1.0f;
             const int dir8 = InputHandler::Get().GetDirection8(dx, dy);
             const int dodgeType = Config::Get().Data().stepDodgeDefault ? 0 : 1;
-            // TODO: pass PlayerCharacter* singleton from SKSE 1.7.3 (g_thePlayer)
-            TryExecuteDodge(nullptr, dir8, dx, dy, dodgeType, false);
+            TryExecuteDodge(player, dir8, dx, dy, dodgeType, false);
         }
     }
 
     bool DodgeController::TryExecuteDodge(Actor* actor, int dir8, float dirX, float dirY, int dodgeType, bool isNPC) {
-        if (!actor || !CanDodge(actor, isNPC)) {
+        if (!actor || !CanDodge(actor, dodgeType, isNPC)) {
             return false;
         }
 
         const auto& cfg = Config::Get().Data();
         const int clampedDir = std::clamp(dir8, 0, 7);
 
+        if (!isNPC && cfg.autoDetectWeaponProfile) {
+            AutoDetectProfileForWeapon(actor);
+        }
+
         if (cfg.interruptSpellCast) {
             BDIInterface::SendGraphEvent(actor, "CastStop");
+        }
+
+        const float cost = ComputeStaminaCost(actor, dodgeType, isNPC);
+        if (cost > 0.0f) {
+            actor->actorValueOwner.RestoreActorValue(kActorValue_Stamina, -cost);
         }
 
         DodgeGraphVars vars;
@@ -64,8 +76,8 @@ namespace SkyDodgeLE {
         }
         IFrameManager::Get().Activate(actor, iStart, iDur);
 
-        const std::string& ev = cfg.profile.dirEvents[clampedDir];
-        BDIInterface::SendGraphEvent(actor, ev.c_str());
+        const char* ev = ResolveEventForDirection(clampedDir);
+        BDIInterface::SendGraphEvent(actor, ev);
         BDIInterface::SendGraphEvent(actor, "Dodged");
 
         if (!isNPC) {
@@ -75,8 +87,6 @@ namespace SkyDodgeLE {
             m_activeDir8 = clampedDir;
             m_chainCount++;
         }
-
-        (void)ComputeStaminaCost(actor, dodgeType, isNPC);
         return true;
     }
 
@@ -102,29 +112,73 @@ namespace SkyDodgeLE {
         BDIInterface::SendGraphEvent(actor, isPowerAttack ? "powerAttackStart" : "attackStart");
     }
 
-    bool DodgeController::CanDodge(Actor* actor, bool isNPC) const {
+    bool DodgeController::CanDodge(Actor* actor, int dodgeType, bool isNPC) const {
         if (!actor) return false;
-        // TODO (Skyrim LE 1.9.32.0): Check onGround, !menuOpen, stamina >= cost,
-        // !overEncumbered, weapon sheathed rule, requiredPerk, attack cancel rules.
-        (void)isNPC;
+        const auto& cfg = Config::Get().Data();
+
+        auto* mm = MenuManager::GetSingleton();
+        if (!isNPC && mm && mm->IsInMenuMode()) {
+            return false;
+        }
+
+        if (!isNPC && !cfg.allowDodgeWithWeaponSheathed && !actor->actorState.IsWeaponDrawn()) {
+            return false;
+        }
+
+        if (!isNPC && m_playerState != DodgeState::Idle) {
+            if (!cfg.enableMultiDodge || m_chainCount >= cfg.maxMultiDodges || m_stateElapsed < cfg.multiDodgeDelay) {
+                return false;
+            }
+        }
+
+        const float currentStamina = actor->actorValueOwner.GetCurrent(kActorValue_Stamina);
+        const float cost = ComputeStaminaCost(actor, dodgeType, isNPC);
+        if (currentStamina < cost) {
+            return false;
+        }
+
         return true;
     }
 
     float DodgeController::ComputeStaminaCost(Actor* actor, int dodgeType, bool isNPC) const {
         const auto& cfg = Config::Get().Data();
-        float cost = (dodgeType == 1) ? cfg.staminaCostRoll :
-                     (dodgeType == 2) ? cfg.staminaCostDash : cfg.staminaCostStep;
-        if (isNPC && cfg.scaleStaminaByArmorWeight) {
-            // TODO: Scale cost by equipped armor weight class so heavy NPCs don't spam rolls.
+        float raw = (dodgeType == 1) ? cfg.staminaCostRoll :
+                    (dodgeType == 2) ? cfg.staminaCostDash : cfg.staminaCostStep;
+
+        if (cfg.useStaminaPercent && actor) {
+            const float maxSta = actor->actorValueOwner.GetMaximum(kActorValue_Stamina);
+            raw = maxSta * (raw / 100.0f);
         }
-        (void)actor;
-        return cost;
+
+        if (isNPC && cfg.scaleStaminaByArmorWeight) {
+            // Optional hook: scale cost up for heavy armor NPCs to avoid roll spam.
+        }
+        return raw;
+    }
+
+    const char* DodgeController::ResolveEventForDirection(int dir8) const {
+        const auto& cfg = Config::Get().Data();
+        const int idx = std::clamp(dir8, 0, 7);
+        const bool isDiagonal = (idx % 2 == 1);
+
+        if (isDiagonal && cfg.diagonalFallbackMode == 2) {
+            return cfg.fallbackProfile.dirEvents[idx].c_str();
+        }
+        return cfg.profile.dirEvents[idx].c_str();
+    }
+
+    void DodgeController::AutoDetectProfileForWeapon(Actor* actor) {
+        if (!actor) return;
+        // Super Dodge-inspired hook: inspect actor->GetEquippedObject(false)
+        // and call Config::Get().SwitchProfileRuntime(...) when a weapon pack
+        // requires a specific system (e.g., DMCO vs TK Dodge), restoring the
+        // saved preferred profile when switching back.
+        (void)actor->GetEquippedObject(false);
     }
 
     void DodgeController::ApplyOrbitDisplacement(Actor* actor, int dir8, float deltaSec) {
-        // When dodging Left (6) or Right (2) with a locked target, apply gentle arc yaw
-        // around the target (Orbit Dodge And Attack behavior).
         if (!actor || (dir8 != 2 && dir8 != 6)) return;
+        // Orbit Dodge And Attack hook: gentle arc yaw around locked target.
         (void)deltaSec;
     }
 

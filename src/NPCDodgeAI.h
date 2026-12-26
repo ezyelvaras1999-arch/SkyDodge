@@ -3,8 +3,6 @@
 
 namespace SkyDodgeLE {
 
-    // Lightweight NPC Dodge AI (no IdleHack ESP).
-    // Evaluates only within real weapon/projectile range, throttled per actor.
     class NPCDodgeAI {
     public:
         static NPCDodgeAI& Get();

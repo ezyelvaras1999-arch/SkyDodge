@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(SkyDodgeLE VERSION 0.1.0 LANGUAGES CXX)
+project(SkyDodgeLE VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(WARNING "SkyDodgeLE targets Skyrim LE (32-bit / Win32). Configure with: cmake -B build -A Win32")
@@ -9,8 +9,26 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-set(SKSE_DIR "${CMAKE_SOURCE_DIR}/extern/skse" CACHE PATH "Path to SKSE 1.7.3 source root")
+set(SKSE_DIR "${CMAKE_SOURCE_DIR}/extern/skse" CACHE PATH "Path to SKSE 1.7.3 repo root (Amelinyaa/SKSE)")
 set(SIMPLEINI_DIR "${CMAKE_SOURCE_DIR}/extern/simpleini" CACHE PATH "Path to SimpleIni headers")
+
+# Support both Amelinyaa/SKSE layout (src/skse/skse) and flat SKSE sdk layout (skse)
+if(EXISTS "${SKSE_DIR}/src/skse/skse/PluginAPI.h")
+    set(SKSE_ROOT "${SKSE_DIR}/src/skse")
+    set(SKSE_INC_DIRS
+        "${SKSE_ROOT}"
+        "${SKSE_ROOT}/skse"
+        "${SKSE_DIR}/src"
+        "${SKSE_DIR}/src/common"
+    )
+else()
+    set(SKSE_ROOT "${SKSE_DIR}")
+    set(SKSE_INC_DIRS
+        "${SKSE_DIR}"
+        "${SKSE_DIR}/skse"
+        "${SKSE_DIR}/common"
+    )
+endif()
 
 set(PLUGIN_SOURCES
     src/Plugin.cpp
@@ -40,9 +58,7 @@ add_library(${PROJECT_NAME} SHARED
 
 target_include_directories(${PROJECT_NAME} PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
-    "${SKSE_DIR}"
-    "${SKSE_DIR}/skse"
-    "${SKSE_DIR}/common"
+    ${SKSE_INC_DIRS}
     "${SIMPLEINI_DIR}"
 )
 
@@ -53,6 +69,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     SKYRIM_LE=1
     NOMINMAX
     WIN32_LEAN_AND_MEAN
+    _CRT_SECURE_NO_WARNINGS
 )
 
 if(MSVC)
