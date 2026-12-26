@@ -181,7 +181,8 @@ namespace SkyDodgeLE {
 
     void DodgeController::AutoDetectProfileForWeapon(Actor* actor) {
         if (!actor) return;
-        (void)actor->GetEquippedObject(false);
+        // Wired via ActorProcessManager equipped-hand inspection in next step
+        // (avoids pulling unlinked Actor::GetEquippedObject from GameReferences.cpp).
     }
 
     void DodgeController::ApplyOrbitDisplacement(Actor* actor, int dir8, float deltaSec) {

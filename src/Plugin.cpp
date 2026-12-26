@@ -3,6 +3,9 @@
 #include "InputHandler.h"
 #include "KhaosMenu.h"
 
+// Required by SKSE GameMenus.obj (exact 1.9.32.0 address, matching NahIDWin.cpp)
+const _LookupREFRByHandle LookupREFRByHandle = (_LookupREFRByHandle)0x004A9180;
+
 namespace {
     PluginHandle g_pluginHandle = kPluginHandle_Invalid;
     SKSEMessagingInterface* g_messaging = nullptr;
@@ -28,7 +31,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 3;
+        info->version = 5;
 
         if (skse->isEditor) {
             return false;
@@ -49,7 +52,7 @@ extern "C" {
             SkyDodgeLE::KhaosMenu::Register(g_pluginHandle, g_messaging);
         }
 
-        _MESSAGE("SkyDodgeLE v0.3 loaded (script-free, Win32, SKSE 1.7.3, KHA-OS ready).");
+        _MESSAGE("SkyDodgeLE v0.5 loaded (script-free, Win32, SKSE 1.7.3, KHA-OS ready).");
         return true;
     }
 
