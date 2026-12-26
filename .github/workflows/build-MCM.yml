@@ -1,0 +1,9 @@
+name: Build SkyDodgeLE (MCM / SkyUI)
+
+# Manual only (no automatic push builds)
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    uses: ./.github/workflows/build-KHA_OS.yml
