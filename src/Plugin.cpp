@@ -34,7 +34,8 @@ namespace {
             if (_stricmp(name, "TKDodgeStop") == 0 ||
                 _stricmp(name, "DodgeStop") == 0 ||
                 _stricmp(name, "DfA_DodgeStop") == 0 ||
-                _stricmp(name, "TUDM_DodgeStop") == 0) {
+                _stricmp(name, "TUDM_DodgeStop") == 0 ||
+                _stricmp(name, "SD_DodgeStop") == 0) {
                 SkyDodgeLE::DodgeController::Get().NotifyDodgeStop(*g_thePlayer);
             }
         }
@@ -132,7 +133,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 7;
+        info->version = 8;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -152,7 +153,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.7 loaded (script-free, Win32, KHA-OS API v2, real Present tick + pre-hit iFrames).");
+        _MESSAGE("SkyDodgeLE v0.8 loaded (script-free, Win32, KHA-OS API v2, real Present tick + pre-hit iFrames).");
         return true;
     }
 }

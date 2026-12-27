@@ -13,7 +13,8 @@ namespace SkyDodgeLE {
             case 1: return "dmco.ini";
             case 2: return "tudm.ini";
             case 3: return "dodge_for_all.ini";
-            default: return "tudm.ini";
+            case 4: return "skydodge.ini";
+            default: return "skydodge.ini";
         }
     }
 
@@ -135,6 +136,7 @@ namespace SkyDodgeLE {
         };
         for (int i = 0; i < 8; ++i) {
             outProfile.dirEvents[i] = p.GetValue("Events", keys[i], outProfile.dirEvents[i].c_str());
+            outProfile.rollEvents[i] = p.GetValue("RollEvents", keys[i], outProfile.dirEvents[i].c_str());
         }
         outProfile.stopEvent = p.GetValue("Events", "Stop", outProfile.stopEvent.c_str());
         outProfile.stepVar = p.GetValue("Events", "StepVar", outProfile.stepVar.c_str());

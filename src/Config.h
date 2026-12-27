@@ -4,13 +4,17 @@
 namespace SkyDodgeLE {
 
     struct EventProfile {
-        std::string name = "tudm.ini";
+        std::string name = "skydodge.ini";
         std::string dirEvents[8]{
-            "DodgeBack", "DodgeRight", "DodgeRight", "DodgeBack",
-            "DodgeBack", "DodgeLeft",  "DodgeLeft",  "DodgeLeft"
+            "SD_StepF", "SD_StepFR", "SD_StepR", "SD_StepBR",
+            "SD_StepB", "SD_StepBL", "SD_StepL", "SD_StepFL"
         };
-        std::string stopEvent = "DodgeStop";
-        std::string stepVar = "DodgeID";
+        std::string rollEvents[8]{
+            "SD_RollF", "SD_RollFR", "SD_RollR", "SD_RollBR",
+            "SD_RollB", "SD_RollBL", "SD_RollL", "SD_RollFL"
+        };
+        std::string stopEvent = "SD_DodgeStop";
+        std::string stepVar = "SD_DodgeType";
     };
 
     struct Settings {
@@ -67,8 +71,8 @@ namespace SkyDodgeLE {
         std::uint32_t powerAttackGamepad = 0;
         bool bowQuickReady = true;
 
-        int eventProfileIndex = 2;
-        std::string eventProfileName = "tudm.ini";
+        int eventProfileIndex = 4;
+        std::string eventProfileName = "skydodge.ini";
         bool enableDynamicSystemSwitch = true;
         bool autoDetectWeaponProfile = true;
         bool enableBDI = true;

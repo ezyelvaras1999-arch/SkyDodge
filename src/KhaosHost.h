@@ -343,7 +343,7 @@ namespace KhaosHost
 
 	inline const char * const * ChoicesEventProfile()
 	{
-		static const char * c[] = { "TK Dodge", "DMCO", "TUDM", "Dodge for All" };
+		static const char * c[] = { "TK Dodge", "DMCO", "TUDM", "Dodge for All", "SkyDodge (Own)" };
 		return c;
 	}
 
@@ -388,7 +388,7 @@ namespace KhaosHost
 
 		// Tab 0: General / Controls
 		list.push_back({ 0, kChoice, Tr("Language",                  "Idioma",                      "Idioma"),                  "Menu",          "Language",                   0, 2, 1, 0, nullptr, ChoicesLanguage(), 3, kActNone });
-		list.push_back({ 0, kChoice, Tr("Event profile",             "Perfil de eventos",           "Perfil de eventos"),       "Compatibility", "EventProfileIndex",          0, 3, 1, 2, nullptr, ChoicesEventProfile(), 4, kActProfile });
+		list.push_back({ 0, kChoice, Tr("Event profile",             "Perfil de eventos",           "Perfil de eventos"),       "Compatibility", "EventProfileIndex",          0, 4, 1, 4, nullptr, ChoicesEventProfile(), 5, kActProfile });
 		list.push_back({ 0, kToggle, Tr("Step dodge default",        "Step dodge padrao",           "Step dodge por defecto"),  "Dodge",         "StepDodgeDefault",           0, 1, 1, 1, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 0, kToggle, Tr("Dodge weapon sheathed",     "Dodge arma guardada",         "Dodge arma envainada"),    "Dodge",         "AllowDodgeWithWeaponSheathed", 0, 1, 1, 0, nullptr, nullptr, 0, kActNone });
 		list.push_back({ 0, kToggle, Tr("Sprint tap dodge",          "Dodge com toque Sprint",      "Dodge toque Sprint"),      "Controls",      "EnableSprintTap",            0, 1, 1, 1, nullptr, nullptr, 0, kActNone });

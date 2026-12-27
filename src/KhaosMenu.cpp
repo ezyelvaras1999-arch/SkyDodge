@@ -22,8 +22,8 @@ namespace SkyDodgeLE {
     }
 
     static void OnResetDefaults() {
-        KhaosHost::WriteIniI("Compatibility", "EventProfileIndex", 2);
-        WritePrivateProfileStringA("Compatibility", "EventProfile", "tudm.ini", KhaosHost::IniPathBuf());
+        KhaosHost::WriteIniI("Compatibility", "EventProfileIndex", 4);
+        WritePrivateProfileStringA("Compatibility", "EventProfile", "skydodge.ini", KhaosHost::IniPathBuf());
         KhaosHost::WriteIniI("Dodge", "StepDodgeDefault", 1);
         KhaosHost::WriteIniI("IFrames", "iFrameMode", 0);
         KhaosHost::WriteIniF("IFrames", "StepIFrameDuration", 0.28f);

@@ -78,7 +78,9 @@ namespace SkyDodgeLE {
         else if (dodgeType == 2) { iStart = cfg.dashIFrameStart; iDur = cfg.dashIFrameDuration; }
         IFrameManager::Get().Activate(actor, iStart, iDur);
 
-        const char* ev = ResolveEventForDirection(clampedDir);
+        const char* ev = (dodgeType == 1 && !cfg.profile.rollEvents[clampedDir].empty())
+            ? cfg.profile.rollEvents[clampedDir].c_str()
+            : ResolveEventForDirection(clampedDir);
         const bool ok = BDIInterface::SendGraphEvent(actor, ev);
         _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' accepted=%d mode=%d", clampedDir, ev, ok ? 1 : 0, cfg.iFrameMode);
 
