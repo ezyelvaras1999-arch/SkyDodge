@@ -55,6 +55,13 @@ namespace SkyDodgeLE::Inject {
         std::uint32_t ClassSignature(std::string_view className) const;
         const HkxObject* ObjectAt(std::uint32_t offset) const;
 
+        const std::uint8_t* RawData() const noexcept { return m_data.data(); }
+        void WriteRaw(std::uint32_t offset, const void* src, std::size_t size) {
+            if (offset + size <= m_data.size() && src && size > 0) {
+                std::memcpy(m_data.data() + offset, src, size);
+            }
+        }
+
         bool ObjectsAligned() const noexcept {
             for (const auto& o : m_objects) {
                 if (o.offset % 16 != 0) return false;

@@ -58,21 +58,18 @@ namespace SkyDodgeLE::Inject {
                 return;
             }
 
-            // Structural LE 32-bit offset probe (before modifying arrays)
-            const auto st = InspectGraphStructure(pf);
-            _MESSAGE("SkyDodgeLE [Struct]: '%s' graphData=%d(sz=%d sdPtr=0x%X varInf=0x%X evInf=0x%X vvPtr=0x%X wordOff=0x%X/%d) SM=%u transArr=%u clips=%u bestSM(states=%d @0x%X wcPtr=0x%X name='%s' @0x%X) sampleClip='%s'.",
-                path,
-                st.hasGraphData ? 1 : 0, st.graphDataSize,
-                st.stringDataPtrOff, st.varInfosOff, st.eventInfosOff,
-                st.varValuesPtrOff, st.wordValuesOff, st.wordValuesCount,
-                st.stateMachineCount, st.transArrayCount, st.clipGenCount,
-                st.bestSmStatesCount, st.bestSmStatesOff, st.bestSmWildcardPtrOff,
-                st.bestSmName.c_str(), st.bestSmNamePtrOff,
-                st.sampleClipName.c_str());
+            // Log candidate combat/locomotion hkbStateMachines using verified LE 32-bit offsets.
+            const auto sms = FindCombatStateMachines(pf);
+            for (const auto& sm : sms) {
+                _MESSAGE("SkyDodgeLE [SM]: '%s' -> '%s' (off=0x%X states=%d wc=%d).",
+                    path, sm.name.c_str(), sm.offset, sm.statesCount, sm.hasWildcards ? 1 : 0);
+            }
 
             const auto gr = GraftDodgeSymbols(pf);
             if (!gr.ok) {
-                _WARNING("SkyDodgeLE [Inject]: '%s' GraftDodgeSymbols FAILED.", path);
+                _WARNING("SkyDodgeLE [Inject]: '%s' 5-array GraftDodgeSymbols FAILED (ev=%d/%d var=%d/%d/%d).",
+                    path, gr.eventsAfter, gr.eventInfosAfter,
+                    gr.varsAfter, gr.varInfosAfter, gr.wordValsAfter);
                 return;
             }
 
@@ -82,23 +79,28 @@ namespace SkyDodgeLE::Inject {
             std::string verr;
             const bool reparseOk = verify.Parse(grafted, verr);
             const auto after = reparseOk ? InspectDodgeReadiness(verify) : DodgeGraphReport{};
+            const bool synced = reparseOk &&
+                after.existingEvents == after.existingEventInfos &&
+                after.existingVars == after.existingVarInfos &&
+                after.existingVars == after.existingWordVals &&
+                after.foundDodgeEvents == after.totalDodgeEvents &&
+                after.foundDodgeVars == after.totalDodgeVars;
 
-            _MESSAGE("SkyDodgeLE [Inject]: '%s' GRAFT %s (+ev=%d +var=%d in=%uB out=%uB reparse=%d events=%d dodgeEv=%d/%d vars=%d dodgeVar=%d/%d).",
-                path,
-                (reparseOk && after.foundDodgeEvents == after.totalDodgeEvents && after.foundDodgeVars == after.totalDodgeVars) ? "OK" : "PARTIAL",
+            _MESSAGE("SkyDodgeLE [Inject]: '%s' GRAFT-5 %s (+ev=%d +var=%d in=%uB out=%uB reparse=%d ev=%d/%d var=%d/%d/%d dodgeEv=%d/%d dodgeVar=%d/%d).",
+                path, synced ? "OK" : "PARTIAL",
                 gr.addedEvents, gr.addedVars,
                 static_cast<unsigned>(bytes.size()),
                 static_cast<unsigned>(grafted.size()),
                 reparseOk ? 1 : 0,
-                after.existingEvents,
+                after.existingEvents, after.existingEventInfos,
+                after.existingVars, after.existingVarInfos, after.existingWordVals,
                 after.foundDodgeEvents, after.totalDodgeEvents,
-                after.existingVars,
                 after.foundDodgeVars, after.totalDodgeVars);
 
-            if (reparseOk) {
+            if (synced) {
                 const std::string key = NormalizeKey(path);
                 g_graftedCache[key] = std::move(grafted);
-                _MESSAGE("SkyDodgeLE [Inject]: cached key '%s'.", key.c_str());
+                _MESSAGE("SkyDodgeLE [Inject]: cached synced key '%s'.", key.c_str());
             }
         }
     }
@@ -117,11 +119,11 @@ namespace SkyDodgeLE::Inject {
 
     void ProbeInstalledBehaviors() {
         g_graftedCache.clear();
-        _MESSAGE("SkyDodgeLE [Inject]: starting Packfile32 + BehaviorGraft32 in-memory graft...");
+        _MESSAGE("SkyDodgeLE [Inject]: starting Packfile32 + BehaviorGraft32 5-array sync...");
         for (const char* path : kBehaviorTargets) {
             ProbeAndGraftOne(path);
         }
-        _MESSAGE("SkyDodgeLE [Inject]: cached %u grafted behavior packfile(s) in memory.",
+        _MESSAGE("SkyDodgeLE [Inject]: cached %u synced behavior packfile(s) in memory.",
             static_cast<unsigned>(g_graftedCache.size()));
     }
 
