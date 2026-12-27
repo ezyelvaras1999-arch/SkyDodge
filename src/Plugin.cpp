@@ -1,12 +1,10 @@
 #include "pch.h"
 #include "Config.h"
 #include "DodgeController.h"
+#include "FrameTick.h"
 #include "IFrameManager.h"
 #include "InputHandler.h"
-#include "KhaosHost.h"
-#include "KhaosMenu.h"
 
-// Exact TESV.exe 1.9.32.0 addresses verified from NahIDWin-2-main
 const _LookupREFRByHandle LookupREFRByHandle = (_LookupREFRByHandle)0x004A9180;
 
 namespace {
@@ -14,7 +12,6 @@ namespace {
     SKSEMessagingInterface* g_messaging = nullptr;
     char g_iniPath[MAX_PATH] = { 0 };
 
-    // Player BSAnimationGraphEvent hook (slot 0x010D2008)
     typedef UInt32 (__thiscall *AnimGraphRecvFn)(void*, void*, void*);
     static AnimGraphRecvFn g_origPlayerAnimRecv = nullptr;
 
@@ -54,8 +51,6 @@ namespace {
         }
     }
 
-    // Real Actor::HandleHealthDamage vtable hook (zero HP restore: pre-hit immunity for iFrameMode == 0)
-    // Verified TESV.exe 1.9.32.0.8 slots from NahIDWin-2-main
     typedef void (__thiscall *HealthDamageFn)(Actor*, Actor*, float);
     static HealthDamageFn g_origHD[3] = { nullptr, nullptr, nullptr };
     static bool g_hdInstalled = false;
@@ -115,11 +110,11 @@ namespace {
             SkyDodgeLE::InputHandler::Get().Register();
             InstallPlayerAnimGraphHook();
             InstallHealthDamageHooks();
-            const bool phOk = KhaosHost::InstallPresentHookFromDummy();
-            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, presentHook=%d, hdHook=%d).",
+            const bool ftOk = SkyDodgeLE::FrameTick::Install();
+            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, frameTick=%d, hdHook=%d).",
                 SkyDodgeLE::Config::Get().Data().eventProfileName.c_str(),
                 SkyDodgeLE::Config::Get().Data().iFrameMode,
-                phOk ? 1 : 0,
+                ftOk ? 1 : 0,
                 g_hdInstalled ? 1 : 0);
         }
     }
@@ -133,7 +128,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 8;
+        info->version = 9;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -146,14 +141,14 @@ extern "C" {
 
     bool SKSEPlugin_Load(const SKSEInterface* skse) {
         GetFullPathNameA("Data\\SKSE\\Plugins\\SkyDodgeLE.ini", MAX_PATH, g_iniPath, nullptr);
-        SkyDodgeLE::KhaosMenu::Init(g_iniPath);
+        SkyDodgeLE::Config::Get().SetIniPath(g_iniPath);
 
         g_messaging = static_cast<SKSEMessagingInterface*>(skse->QueryInterface(kInterface_Messaging));
         if (g_messaging) {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.8 loaded (script-free, Win32, KHA-OS API v2, real Present tick + pre-hit iFrames).");
+        _MESSAGE("SkyDodgeLE v0.9 loaded (KHA-OS Nordic 6.1, KB/Mouse/Gamepad capture, no stamina loss on reject).");
         return true;
     }
 }

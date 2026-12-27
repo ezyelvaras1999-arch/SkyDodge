@@ -3,6 +3,13 @@
 
 namespace SkyDodgeLE {
 
+    enum class CaptureTarget : int {
+        None = 0,
+        DodgeKey = 1,
+        ToggleStyleKey = 2,
+        SneakKey = 3
+    };
+
     class InputHandler : public BSTEventSink<InputEvent> {
     public:
         static InputHandler& Get();
@@ -10,27 +17,28 @@ namespace SkyDodgeLE {
 
         void Register();
         void Update(float deltaSec);
-
-        EventResult ReceiveEvent(InputEvent** evns, InputEventDispatcher* dispatcher) override;
-
         bool ConsumeDodgeRequest();
         int GetDirection8(float& outX, float& outY);
 
-    private:
-        void QueueDodge();
-        void UpdateMovementBit(std::uint32_t keyCode, bool isDown);
+        void BeginCapture(CaptureTarget target);
+        CaptureTarget GetCaptureTarget() const { return m_captureTarget; }
 
+        EventResult ReceiveEvent(InputEvent** evns, InputEventDispatcher* dispatcher) override;
+
+    private:
+        InputHandler() = default;
+        void UpdateMovementBit(std::uint32_t keyCode, bool isDown);
+        void QueueDodge();
+
+        bool m_dodgeQueued = false;
         float m_bufferTimer = 0.0f;
+        bool m_sprintDown = false;
         float m_sprintHoldTime = 0.0f;
         float m_lastSprintTap = 999.0f;
-        bool m_sprintDown = false;
-        bool m_dodgeQueued = false;
 
-        bool m_keyW = false;
-        bool m_keyS = false;
-        bool m_keyA = false;
-        bool m_keyD = false;
+        bool m_keyW = false, m_keyS = false, m_keyA = false, m_keyD = false;
         int m_lastDir8 = 4;
+        CaptureTarget m_captureTarget = CaptureTarget::None;
     };
 
 }

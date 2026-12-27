@@ -31,7 +31,7 @@ namespace SkyDodgeLE {
         NPCDodgeAI::Get().Update(deltaSec);
 
         PlayerCharacter* player = *g_thePlayer;
-        if (!player) return;
+        if (!player || !Config::Get().Data().modEnabled) return;
 
         if (m_playerState != DodgeState::Idle) {
             m_stateElapsed += deltaSec;
@@ -41,9 +41,12 @@ namespace SkyDodgeLE {
         }
 
         if (InputHandler::Get().ConsumeDodgeRequest()) {
+            const auto& cfg = Config::Get().Data();
             float dx = 0.0f, dy = -1.0f;
             const int dir8 = InputHandler::Get().GetDirection8(dx, dy);
-            const int dodgeType = Config::Get().Data().stepDodgeDefault ? 0 : 1;
+            int dodgeType = cfg.stepDodgeDefault ? 0 : 1;
+            if (cfg.combatDodgeStyle == 1) dodgeType = 1;
+            else if (cfg.combatDodgeStyle == 2) dodgeType = 0;
             TryExecuteDodge(player, dir8, dx, dy, dodgeType, false);
         }
     }
@@ -53,6 +56,16 @@ namespace SkyDodgeLE {
 
         const auto& cfg = Config::Get().Data();
         const int clampedDir = std::clamp(dir8, 0, 7);
+
+        // Send animation event FIRST so we NEVER drain stamina when the graph rejects it!
+        const char* ev = (dodgeType == 1 && !cfg.profile.rollEvents[clampedDir].empty())
+            ? cfg.profile.rollEvents[clampedDir].c_str()
+            : ResolveEventForDirection(clampedDir);
+        const bool ok = BDIInterface::SendGraphEvent(actor, ev);
+        if (!ok) {
+            _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, mode=%d).", clampedDir, ev, cfg.iFrameMode);
+            return false;
+        }
 
         if (cfg.interruptSpellCast) {
             BDIInterface::SendGraphEvent(actor, "CastStop");
@@ -78,11 +91,7 @@ namespace SkyDodgeLE {
         else if (dodgeType == 2) { iStart = cfg.dashIFrameStart; iDur = cfg.dashIFrameDuration; }
         IFrameManager::Get().Activate(actor, iStart, iDur);
 
-        const char* ev = (dodgeType == 1 && !cfg.profile.rollEvents[clampedDir].empty())
-            ? cfg.profile.rollEvents[clampedDir].c_str()
-            : ResolveEventForDirection(clampedDir);
-        const bool ok = BDIInterface::SendGraphEvent(actor, ev);
-        _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' accepted=%d mode=%d", clampedDir, ev, ok ? 1 : 0, cfg.iFrameMode);
+        _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' ACCEPTED (cost=%.1f mode=%d).", clampedDir, ev, cost, cfg.iFrameMode);
 
         if (!isNPC) {
             m_playerState = (dodgeType == 1) ? DodgeState::Roll :

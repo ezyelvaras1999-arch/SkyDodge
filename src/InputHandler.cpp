@@ -1,6 +1,5 @@
 #include "InputHandler.h"
 #include "Config.h"
-#include "KhaosHost.h"
 
 namespace SkyDodgeLE {
 
@@ -10,10 +9,8 @@ namespace SkyDodgeLE {
     }
 
     bool InputHandler::IsAnyMenuOpen() {
-        if (KhaosHost::IsMenuOpen()) return true;
         MenuManager* mm = MenuManager::GetSingleton();
         if (!mm) return true;
-
         static const char* kBlockingMenus[] = {
             "Console", "Journal Menu", "InventoryMenu", "MagicMenu", "ContainerMenu",
             "BarterMenu", "GiftMenu", "MapMenu", "StatsMenu", "TweenMenu",
@@ -31,8 +28,13 @@ namespace SkyDodgeLE {
     void InputHandler::Register() {
         if (g_inputEventDispatcher && *g_inputEventDispatcher) {
             (*g_inputEventDispatcher)->AddEventSink(this);
-            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink.");
+            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink (KB/Mouse/Gamepad + live capture).");
         }
+    }
+
+    void InputHandler::BeginCapture(CaptureTarget target) {
+        m_captureTarget = target;
+        _MESSAGE("SkyDodgeLE: waiting for next KB/Mouse/Gamepad input (target=%d)...", static_cast<int>(target));
     }
 
     void InputHandler::QueueDodge() {
@@ -49,7 +51,7 @@ namespace SkyDodgeLE {
 
         const int ix = (m_keyD ? 1 : 0) - (m_keyA ? 1 : 0);
         const int iy = (m_keyW ? 1 : 0) - (m_keyS ? 1 : 0);
-        if (ix == 0 && iy == 0) return; // preserve m_lastDir8
+        if (ix == 0 && iy == 0) return;
 
         if (iy > 0 && ix == 0)      m_lastDir8 = 0;
         else if (iy > 0 && ix > 0)  m_lastDir8 = 1;
@@ -63,9 +65,8 @@ namespace SkyDodgeLE {
 
     EventResult InputHandler::ReceiveEvent(InputEvent** evns, InputEventDispatcher*) {
         if (!evns || !*evns) return kEvent_Continue;
-        if (IsAnyMenuOpen()) return kEvent_Continue;
 
-        const auto& cfg = Config::Get().Data();
+        auto& cfg = Config::Get().Mutable();
         for (InputEvent* e = *evns; e; e = e->next) {
             if (e->eventType != InputEvent::kEventType_Button) continue;
             auto* btn = static_cast<ButtonEvent*>(e);
@@ -76,9 +77,44 @@ namespace SkyDodgeLE {
             const bool isDown    = isPressed && (btn->timer == 0.0f);
             const bool isUp      = !isPressed && (btn->timer != 0.0f);
 
+            // Live input capture mode (works for Keyboard, Mouse, and Gamepad)
+            if (m_captureTarget != CaptureTarget::None && isDown) {
+                if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 1) {
+                    // ESC cancels capture
+                    m_captureTarget = CaptureTarget::None;
+                    _MESSAGE("SkyDodgeLE: key capture cancelled.");
+                    continue;
+                }
+                const int dev = (btn->deviceType == kDeviceType_Mouse) ? 1 :
+                                (btn->deviceType == kDeviceType_Gamepad) ? 2 : 0;
+                if (m_captureTarget == CaptureTarget::DodgeKey) {
+                    cfg.dodgeDevice = dev;
+                    if (dev == 0) cfg.dodgeKeyKeyboard = btn->keyMask;
+                    else if (dev == 1) cfg.dodgeKeyMouse = btn->keyMask;
+                    else cfg.dodgeKeyGamepad = btn->keyMask;
+                    _MESSAGE("SkyDodgeLE: captured Dodge key (device=%d code=%u).", dev, btn->keyMask);
+                } else if (m_captureTarget == CaptureTarget::ToggleStyleKey && dev == 0) {
+                    cfg.toggleStyleDevice = dev;
+                    cfg.dodgeStyleToggleKey = btn->keyMask;
+                    _MESSAGE("SkyDodgeLE: captured Style Toggle key (code=%u).", btn->keyMask);
+                } else if (m_captureTarget == CaptureTarget::SneakKey && dev == 0) {
+                    cfg.sneakKey = static_cast<int>(btn->keyMask);
+                    _MESSAGE("SkyDodgeLE: captured Sneak Swap key (code=%u).", btn->keyMask);
+                }
+                m_captureTarget = CaptureTarget::None;
+                Config::Get().Save();
+                continue;
+            }
+
+            if (IsAnyMenuOpen() || !cfg.modEnabled) continue;
+
             if (btn->deviceType == kDeviceType_Keyboard) {
                 UpdateMovementBit(btn->keyMask, isPressed);
-                if (cfg.dodgeKeyKeyboard > 0 && btn->keyMask == cfg.dodgeKeyKeyboard && isDown) {
+                if (cfg.dodgeStyleToggleKey > 0 && btn->keyMask == cfg.dodgeStyleToggleKey && isDown && cfg.combatDodgeStyle == 0) {
+                    cfg.stepDodgeDefault = !cfg.stepDodgeDefault;
+                    _MESSAGE("SkyDodgeLE: toggled style -> %s.", cfg.stepDodgeDefault ? "Sidestep" : "Roll");
+                }
+                if (cfg.dodgeDevice == 0 && cfg.dodgeKeyKeyboard > 0 && btn->keyMask == cfg.dodgeKeyKeyboard && isDown) {
                     QueueDodge();
                 }
                 if ((cfg.enableSprintTap || cfg.enableDoubleTapSprint) && btn->keyMask == 42) {
@@ -98,8 +134,12 @@ namespace SkyDodgeLE {
                         m_sprintDown = false;
                     }
                 }
+            } else if (btn->deviceType == kDeviceType_Mouse) {
+                if (cfg.dodgeDevice == 1 && cfg.dodgeKeyMouse == btn->keyMask && isDown) {
+                    QueueDodge();
+                }
             } else if (btn->deviceType == kDeviceType_Gamepad) {
-                if (cfg.dodgeKeyGamepad > 0 && btn->keyMask == cfg.dodgeKeyGamepad && isDown) {
+                if (cfg.dodgeDevice == 2 && cfg.dodgeKeyGamepad == btn->keyMask && isDown) {
                     QueueDodge();
                 }
             }

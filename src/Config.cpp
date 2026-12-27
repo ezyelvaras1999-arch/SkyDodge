@@ -7,6 +7,10 @@ namespace SkyDodgeLE {
         return instance;
     }
 
+    void Config::SetIniPath(const char* path) {
+        if (path && path[0]) m_iniPath = path;
+    }
+
     const char* Config::ProfileFileByIndex(int index) {
         switch (index) {
             case 0: return "tk_dodge.ini";
@@ -21,21 +25,36 @@ namespace SkyDodgeLE {
     bool Config::Load(const char* explicitPath) {
         CSimpleIniA ini;
         ini.SetUnicode();
-
-        const char* path = (explicitPath && explicitPath[0]) ? explicitPath : "Data/SKSE/Plugins/SkyDodgeLE.ini";
+        const char* path = (explicitPath && explicitPath[0]) ? explicitPath : m_iniPath.c_str();
         if (ini.LoadFile(path) < 0) {
             _WARNING("SkyDodgeLE: could not load %s, using defaults.", path);
             return false;
         }
+        m_iniPath = path;
 
         auto& s = m_settings;
+        s.modEnabled = ini.GetBoolValue("General", "ModEnabled", s.modEnabled);
+
+        s.dodgeDevice = static_cast<int>(ini.GetLongValue("Controls", "DodgeDevice", s.dodgeDevice));
         s.dodgeKeyKeyboard = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeKeyKeyboard", s.dodgeKeyKeyboard));
+        s.dodgeKeyMouse = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeKeyMouse", s.dodgeKeyMouse));
         s.dodgeKeyGamepad = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeKeyGamepad", s.dodgeKeyGamepad));
+        s.toggleStyleDevice = static_cast<int>(ini.GetLongValue("Controls", "ToggleStyleDevice", s.toggleStyleDevice));
+        s.dodgeStyleToggleKey = static_cast<std::uint32_t>(ini.GetLongValue("Controls", "DodgeStyleToggleKey", s.dodgeStyleToggleKey));
+        s.sneakKey = static_cast<int>(ini.GetLongValue("Controls", "SneakKey", s.sneakKey));
+        s.gamepadCompat = ini.GetBoolValue("Controls", "GamepadCompat", s.gamepadCompat);
+        s.sneakStyle = static_cast<int>(ini.GetLongValue("Controls", "SneakStyle", s.sneakStyle));
         s.enableSprintTap = ini.GetBoolValue("Controls", "EnableSprintTap", s.enableSprintTap);
         s.sprintTapThreshold = static_cast<float>(ini.GetDoubleValue("Controls", "SprintTapThreshold", s.sprintTapThreshold));
         s.enableDoubleTapSprint = ini.GetBoolValue("Controls", "EnableDoubleTapSprint", s.enableDoubleTapSprint);
         s.doubleTapWindow = static_cast<float>(ini.GetDoubleValue("Controls", "DoubleTapWindow", s.doubleTapWindow));
         s.inputBufferTime = static_cast<float>(ini.GetDoubleValue("Controls", "InputBufferTime", s.inputBufferTime));
+
+        s.combatDodgeStyle = static_cast<int>(ini.GetLongValue("Dodge", "CombatDodgeStyle", s.combatDodgeStyle));
+        s.defaultDodgeStyle = static_cast<int>(ini.GetLongValue("Dodge", "DefaultDodgeStyle", s.defaultDodgeStyle));
+        s.lockDefaultStyle = ini.GetBoolValue("Dodge", "LockDefaultStyle", s.lockDefaultStyle);
+        s.dodgeSpeedMethod = static_cast<int>(ini.GetLongValue("Dodge", "DodgeSpeedMethod", s.dodgeSpeedMethod));
+        s.speedPenaltyRatio = static_cast<float>(ini.GetDoubleValue("Dodge", "SpeedPenaltyRatio", s.speedPenaltyRatio));
 
         s.stepDodgeDefault = ini.GetBoolValue("Dodge", "StepDodgeDefault", s.stepDodgeDefault);
         s.enableDodgeInPlace = ini.GetBoolValue("Dodge", "EnableDodgeInPlace", s.enableDodgeInPlace);
@@ -93,6 +112,8 @@ namespace SkyDodgeLE {
         LoadProfileInto(s.fallbackProfileName, s.fallbackProfile);
 
         s.enableNPCDodge = ini.GetBoolValue("NPCAI", "EnableNPCDodge", s.enableNPCDodge);
+        s.npcInvincibleFrame = ini.GetBoolValue("NPCAI", "NPCInvincibleFrame", s.npcInvincibleFrame);
+        s.npcFrequency = static_cast<int>(ini.GetLongValue("NPCAI", "NPCFrequency", s.npcFrequency));
         s.npcTickMs = static_cast<int>(ini.GetLongValue("NPCAI", "TickMs", s.npcTickMs));
         s.minThreatRange = static_cast<float>(ini.GetDoubleValue("NPCAI", "MinThreatRange", s.minThreatRange));
         s.maxThreatRange = static_cast<float>(ini.GetDoubleValue("NPCAI", "MaxThreatRange", s.maxThreatRange));
@@ -105,9 +126,97 @@ namespace SkyDodgeLE {
         s.blacklistKeywords = ini.GetValue("NPCAI", "BlacklistKeywords", "");
 
         s.logLevel = static_cast<int>(ini.GetLongValue("Debug", "LogLevel", s.logLevel));
-        _MESSAGE("SkyDodgeLE: config loaded (profile=%s, iFrameMode=%d, stepDefault=%d, key=%u, sprintTap=%d).",
-            s.eventProfileName.c_str(), s.iFrameMode, s.stepDodgeDefault ? 1 : 0, s.dodgeKeyKeyboard, s.enableSprintTap ? 1 : 0);
+        _MESSAGE("SkyDodgeLE: config loaded (profile=%s, iFrameMode=%d, style=%d, dev=%d, key=%u, sneakKey=%d).",
+            s.eventProfileName.c_str(), s.iFrameMode, s.combatDodgeStyle, s.dodgeDevice, s.dodgeKeyKeyboard, s.sneakKey);
         return true;
+    }
+
+    bool Config::Save() {
+        CSimpleIniA ini;
+        ini.SetUnicode();
+        ini.LoadFile(m_iniPath.c_str());
+
+        const auto& s = m_settings;
+        ini.SetBoolValue("General", "ModEnabled", s.modEnabled);
+
+        ini.SetLongValue("Controls", "DodgeDevice", s.dodgeDevice);
+        ini.SetLongValue("Controls", "DodgeKeyKeyboard", s.dodgeKeyKeyboard);
+        ini.SetLongValue("Controls", "DodgeKeyMouse", s.dodgeKeyMouse);
+        ini.SetLongValue("Controls", "DodgeKeyGamepad", s.dodgeKeyGamepad);
+        ini.SetLongValue("Controls", "ToggleStyleDevice", s.toggleStyleDevice);
+        ini.SetLongValue("Controls", "DodgeStyleToggleKey", s.dodgeStyleToggleKey);
+        ini.SetLongValue("Controls", "SneakKey", s.sneakKey);
+        ini.SetBoolValue("Controls", "GamepadCompat", s.gamepadCompat);
+        ini.SetLongValue("Controls", "SneakStyle", s.sneakStyle);
+        ini.SetBoolValue("Controls", "EnableSprintTap", s.enableSprintTap);
+        ini.SetDoubleValue("Controls", "SprintTapThreshold", s.sprintTapThreshold);
+        ini.SetBoolValue("Controls", "EnableDoubleTapSprint", s.enableDoubleTapSprint);
+        ini.SetDoubleValue("Controls", "InputBufferTime", s.inputBufferTime);
+
+        ini.SetLongValue("Dodge", "CombatDodgeStyle", s.combatDodgeStyle);
+        ini.SetLongValue("Dodge", "DefaultDodgeStyle", s.defaultDodgeStyle);
+        ini.SetBoolValue("Dodge", "LockDefaultStyle", s.lockDefaultStyle);
+        ini.SetLongValue("Dodge", "DodgeSpeedMethod", s.dodgeSpeedMethod);
+        ini.SetDoubleValue("Dodge", "SpeedPenaltyRatio", s.speedPenaltyRatio);
+        ini.SetBoolValue("Dodge", "StepDodgeDefault", s.stepDodgeDefault);
+        ini.SetBoolValue("Dodge", "EnableDodgeInPlace", s.enableDodgeInPlace);
+        ini.SetBoolValue("Dodge", "Enable8WayDodge", s.enable8WayDodge);
+        ini.SetBoolValue("Dodge", "EnableMultiDodge", s.enableMultiDodge);
+        ini.SetLongValue("Dodge", "MaxMultiDodges", s.maxMultiDodges);
+        ini.SetDoubleValue("Dodge", "MultiDodgeDelay", s.multiDodgeDelay);
+        ini.SetBoolValue("Dodge", "AllowChainRedirect", s.allowChainRedirect);
+        ini.SetBoolValue("Dodge", "InterruptSpellCast", s.interruptSpellCast);
+        ini.SetBoolValue("Dodge", "AllowDodgeWithWeaponSheathed", s.allowDodgeWithWeaponSheathed);
+        ini.SetBoolValue("Dodge", "AllowAttackCancel", s.allowAttackCancel);
+        ini.SetBoolValue("Dodge", "AllowPowerAttackCancel", s.allowPowerAttackCancel);
+        ini.SetBoolValue("Dodge", "UseStaminaPercent", s.useStaminaPercent);
+        ini.SetDoubleValue("Dodge", "StaminaCostStep", s.staminaCostStep);
+        ini.SetDoubleValue("Dodge", "StaminaCostRoll", s.staminaCostRoll);
+        ini.SetDoubleValue("Dodge", "StaminaCostDash", s.staminaCostDash);
+        ini.SetBoolValue("Dodge", "NoStaminaRegenDuringDodge", s.noStaminaRegenDuringDodge);
+
+        ini.SetLongValue("IFrames", "iFrameMode", s.iFrameMode);
+        ini.SetDoubleValue("IFrames", "StepIFrameDuration", s.stepIFrameDuration);
+        ini.SetDoubleValue("IFrames", "RollIFrameDuration", s.rollIFrameDuration);
+        ini.SetDoubleValue("IFrames", "DashIFrameDuration", s.dashIFrameDuration);
+        ini.SetBoolValue("IFrames", "EnablePerfectDodge", s.enablePerfectDodge);
+        ini.SetDoubleValue("IFrames", "PerfectDodgeWindow", s.perfectDodgeWindow);
+
+        ini.SetBoolValue("OrbitDodge", "EnableOrbitDodge", s.enableOrbitDodge);
+        ini.SetDoubleValue("OrbitDodge", "SpeedMultForward", s.speedMultForward);
+        ini.SetDoubleValue("OrbitDodge", "SpeedMultSide", s.speedMultSide);
+        ini.SetDoubleValue("OrbitDodge", "SpeedMultBackward", s.speedMultBackward);
+
+        ini.SetBoolValue("DodgeAttack", "EnableNativeDodgeAttack", s.enableNativeDodgeAttack);
+        ini.SetDoubleValue("DodgeAttack", "AttackDelay", s.attackDelay);
+        ini.SetBoolValue("DodgeAttack", "BowQuickReady", s.bowQuickReady);
+
+        ini.SetLongValue("Compatibility", "EventProfileIndex", s.eventProfileIndex);
+        ini.SetValue("Compatibility", "EventProfile", ProfileFileByIndex(s.eventProfileIndex));
+        ini.SetBoolValue("Compatibility", "EnableDynamicSystemSwitch", s.enableDynamicSystemSwitch);
+        ini.SetBoolValue("Compatibility", "AutoDetectWeaponProfile", s.autoDetectWeaponProfile);
+        ini.SetBoolValue("Compatibility", "EnableBDI", s.enableBDI);
+        ini.SetBoolValue("Compatibility", "EnableKeytraceSync", s.enableKeytraceSync);
+
+        ini.SetBoolValue("NPCAI", "EnableNPCDodge", s.enableNPCDodge);
+        ini.SetBoolValue("NPCAI", "NPCInvincibleFrame", s.npcInvincibleFrame);
+        ini.SetLongValue("NPCAI", "NPCFrequency", s.npcFrequency);
+        ini.SetLongValue("NPCAI", "TickMs", s.npcTickMs);
+        ini.SetDoubleValue("NPCAI", "MinThreatRange", s.minThreatRange);
+        ini.SetDoubleValue("NPCAI", "MaxThreatRange", s.maxThreatRange);
+        ini.SetDoubleValue("NPCAI", "CooldownSeconds", s.npcCooldownSeconds);
+        ini.SetDoubleValue("NPCAI", "BaseDodgeChance", s.npcBaseDodgeChance);
+        ini.SetBoolValue("NPCAI", "ScaleStaminaByArmorWeight", s.scaleStaminaByArmorWeight);
+        ini.SetBoolValue("NPCAI", "EnableNPCDodgeAttack", s.enableNPCDodgeAttack);
+
+        return ini.SaveFile(m_iniPath.c_str()) >= 0;
+    }
+
+    void Config::ResetDefaults() {
+        m_settings = Settings();
+        LoadProfileInto(m_settings.eventProfileName, m_settings.profile);
+        LoadProfileInto(m_settings.fallbackProfileName, m_settings.fallbackProfile);
+        Save();
     }
 
     bool Config::SwitchProfileRuntime(const std::string& profileFile) {
@@ -128,7 +237,6 @@ namespace SkyDodgeLE {
             _WARNING("SkyDodgeLE: profile %s not found.", fullPath.c_str());
             return false;
         }
-
         outProfile.name = profileFile;
         const char* keys[8] = {
             "Forward", "ForwardRight", "Right", "BackRight",

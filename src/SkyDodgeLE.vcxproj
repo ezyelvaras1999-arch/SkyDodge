@@ -69,7 +69,8 @@
     <ClCompile Include="IFrameManager.cpp" />
     <ClCompile Include="DodgeController.cpp" />
     <ClCompile Include="NPCDodgeAI.cpp" />
-    <ClCompile Include="KhaosMenu.cpp" />
+    <ClCompile Include="KhaosNordicSettings.cpp" />
+    <ClCompile Include="FrameTick.cpp" />
     <None Include="exports.def" />
   </ItemGroup>
   <ItemGroup>
@@ -80,10 +81,11 @@
     <ClInclude Include="IFrameManager.h" />
     <ClInclude Include="DodgeController.h" />
     <ClInclude Include="NPCDodgeAI.h" />
-    <ClInclude Include="KhaosMenu.h" />
+    
     <ClInclude Include="KhaosAPI.h" />
     <ClInclude Include="KhaosThemeAPI.h" />
-    <ClInclude Include="KhaosHost.h" />
+    <ClInclude Include="KhaosIntegrator.h" />
+    <ClInclude Include="FrameTick.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

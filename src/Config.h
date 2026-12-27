@@ -18,13 +18,33 @@ namespace SkyDodgeLE {
     };
 
     struct Settings {
+        bool modEnabled = true;
+
+        // Controls (device: 0=Keyboard, 1=Mouse, 2=Gamepad)
+        int dodgeDevice = 0;
         std::uint32_t dodgeKeyKeyboard = 56;
+        std::uint32_t dodgeKeyMouse = 0;
         std::uint32_t dodgeKeyGamepad = 0;
+
+        int toggleStyleDevice = 0;
+        std::uint32_t dodgeStyleToggleKey = 34; // G
+
+        int sneakKey = 42; // LShift (TUDM-style Sneak key swap target)
+        bool gamepadCompat = false;
+        int sneakStyle = 0; // 0=Style 1, 1=Style 2
+
         bool enableSprintTap = true;
         float sprintTapThreshold = 0.22f;
         bool enableDoubleTapSprint = false;
         float doubleTapWindow = 0.28f;
         float inputBufferTime = 0.20f;
+
+        // TUDM MCM Dodge Styles & Speed Penalty
+        int combatDodgeStyle = 0;   // 0=Roll+Sidestep, 1=Roll only, 2=Sidestep only
+        int defaultDodgeStyle = 0;  // 0=Last used, 1=Roll only, 2=Sidestep only
+        bool lockDefaultStyle = false;
+        int dodgeSpeedMethod = 0;   // 0=Weight, 1=Armor, 2=Disabled
+        float speedPenaltyRatio = 0.35f;
 
         bool stepDodgeDefault = true;
         bool enableDodgeInPlace = true;
@@ -81,6 +101,8 @@ namespace SkyDodgeLE {
         EventProfile fallbackProfile;
 
         bool enableNPCDodge = true;
+        bool npcInvincibleFrame = true;
+        int npcFrequency = 2; // 0=Not frequent, 1=Moderate, 2=Frequent, 3=Very frequent
         int npcTickMs = 100;
         float minThreatRange = 60.0f;
         float maxThreatRange = 280.0f;
@@ -98,13 +120,19 @@ namespace SkyDodgeLE {
     class Config {
     public:
         static Config& Get();
+        void SetIniPath(const char* path);
+        const char* GetIniPath() const { return m_iniPath.c_str(); }
         bool Load(const char* explicitPath = nullptr);
+        bool Save();
+        void ResetDefaults();
         bool SwitchProfileRuntime(const std::string& profileFile);
         static const char* ProfileFileByIndex(int index);
+        Settings& Mutable() { return m_settings; }
         const Settings& Data() const { return m_settings; }
 
     private:
         bool LoadProfileInto(const std::string& profileFile, EventProfile& outProfile);
+        std::string m_iniPath = "Data/SKSE/Plugins/SkyDodgeLE.ini";
         Settings m_settings;
     };
 
