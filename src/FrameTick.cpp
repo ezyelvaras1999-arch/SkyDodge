@@ -8,12 +8,36 @@ namespace FrameTick {
     static void** g_hookedVtbl = nullptr;
     static bool g_inTick = false;
 
+    static CRITICAL_SECTION g_tickLock;
+    static bool g_lockInit = false;
+    static volatile LONG g_presentAlive = 0;
+    static volatile LONG g_fallbackRunning = 0;
+    static HANDLE g_fallbackThread = nullptr;
+
+    static void EnsureLock() {
+        if (!g_lockInit) {
+            InitializeCriticalSection(&g_tickLock);
+            g_lockInit = true;
+        }
+    }
+
+    static void RunTickSafe(float dt) {
+        EnsureLock();
+        if (!TryEnterCriticalSection(&g_tickLock)) return;
+        __try {
+            DodgeController::Get().Update(dt);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+        LeaveCriticalSection(&g_tickLock);
+    }
+
     static HRESULT WINAPI HookPresent(IDirect3DDevice9* dev, const RECT* src, const RECT* dst, HWND hwnd, const RGNDATA* dirty) {
         if (!g_inTick) {
             g_inTick = true;
             static DWORD s_lastTick = 0;
             static volatile LONG s_logged = 0;
             const DWORD now = GetTickCount();
+            InterlockedExchange(&g_presentAlive, 1);
             if (s_lastTick != 0) {
                 float dt = (now - s_lastTick) * 0.001f;
                 if (dt < 0.0f) dt = 0.0f;
@@ -21,12 +45,48 @@ namespace FrameTick {
                 if (InterlockedCompareExchange(&s_logged, 1, 0) == 0) {
                     _MESSAGE("SkyDodgeLE: Present frame tick active (gameplay updates running).");
                 }
-                __try { DodgeController::Get().Update(dt); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+                RunTickSafe(dt);
             }
             s_lastTick = now;
             g_inTick = false;
         }
         return g_origPresent ? g_origPresent(dev, src, dst, hwnd, dirty) : D3D_OK;
+    }
+
+    static DWORD WINAPI FallbackTickProc(LPVOID) {
+        DWORD lastTick = GetTickCount();
+        DWORD startTick = lastTick;
+        bool logged = false;
+        while (InterlockedCompareExchange(&g_fallbackRunning, 1, 1) == 1) {
+            Sleep(16);
+            const DWORD now = GetTickCount();
+            // If Present hook is firing, let Present drive Update(dt) exclusively.
+            if (InterlockedCompareExchange(&g_presentAlive, 1, 1) == 1) {
+                lastTick = now;
+                continue;
+            }
+            // Wait 500ms after install so Present gets first chance before fallback activates.
+            if (now - startTick < 500) {
+                lastTick = now;
+                continue;
+            }
+            float dt = (now - lastTick) * 0.001f;
+            if (dt < 0.0f) dt = 0.0f;
+            if (dt > 0.1f) dt = 0.1f;
+            lastTick = now;
+            if (!logged) {
+                logged = true;
+                _MESSAGE("SkyDodgeLE: fallback frame tick active (Present hook was not invoked).");
+            }
+            RunTickSafe(dt);
+        }
+        return 0;
+    }
+
+    static void StartFallbackThread() {
+        if (g_fallbackThread) return;
+        InterlockedExchange(&g_fallbackRunning, 1);
+        g_fallbackThread = CreateThread(nullptr, 0, FallbackTickProc, nullptr, 0, nullptr);
     }
 
     static bool PatchVtbl(void** vtbl) {
@@ -42,6 +102,8 @@ namespace FrameTick {
     }
 
     bool Install() {
+        EnsureLock();
+        StartFallbackThread();
         if (g_origPresent) return true;
         __try {
             HMODULE d3d = GetModuleHandleA("d3d9.dll");
@@ -71,9 +133,9 @@ namespace FrameTick {
             }
             pD3D->Release();
             DestroyWindow(hWnd);
-            return ok;
+            return ok || (g_fallbackThread != nullptr);
         } __except (EXCEPTION_EXECUTE_HANDLER) {
-            return false;
+            return g_fallbackThread != nullptr;
         }
     }
 }

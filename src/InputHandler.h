@@ -39,6 +39,7 @@ namespace SkyDodgeLE {
         bool m_keyW = false, m_keyS = false, m_keyA = false, m_keyD = false;
         int m_lastDir8 = 4;
         CaptureTarget m_captureTarget = CaptureTarget::None;
+        DWORD m_captureArmTick = 0;
     };
 
 }
