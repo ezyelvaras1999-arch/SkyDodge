@@ -134,13 +134,13 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:GITHUB_WORKSPACE 'out'
-          New-Item -ItemType Directory -Force "$out\Data\SKSE\Plugins" | Out-Null
+          New-Item -ItemType Directory -Force "$out\SKSE\Plugins" | Out-Null
           if ($env:SKSE_ROOT) {
             $dll = Get-ChildItem $env:SKSE_ROOT -Recurse -Filter SkyDodgeLE.dll -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($dll) { Copy-Item $dll.FullName "$out\Data\SKSE\Plugins\" -Force }
+            if ($dll) { Copy-Item $dll.FullName "$out\SKSE\Plugins\" -Force }
           }
           if (Test-Path "$env:GITHUB_WORKSPACE\Data\SKSE\Plugins") {
-            Copy-Item -Recurse "$env:GITHUB_WORKSPACE\Data\SKSE\Plugins\*" "$out\Data\SKSE\Plugins\" -Force
+            Copy-Item -Recurse "$env:GITHUB_WORKSPACE\Data\SKSE\Plugins\*" "$out\SKSE\Plugins\" -Force
           }
           if (Test-Path "$env:GITHUB_WORKSPACE\build.log") { Copy-Item "$env:GITHUB_WORKSPACE\build.log" $out -Force }
 
