@@ -179,14 +179,14 @@ namespace {
     constexpr const char* kIFrameModes[] = { "Pre-hit Immunity", "SetGhost (TUDM)" };
     constexpr const char* kNpcFreqs[] = { "Not frequent", "Moderate", "Frequent", "Very frequent" };
 
-    constexpr Setting g_genLeft[] = {
+    constexpr KhaosUI::Setting g_genLeft[] = {
         { ModEnabled,   "Enable SkyDodge LE",   Check },
         { EventProfile, "Event profile",        Choice, 0, 0, kProfiles, Count(kProfiles) },
         { CombatStyle,  "Combat dodge style",   Choice, 0, 0, kCombatStyles, Count(kCombatStyles) },
         { DefaultStyle, "Default dodge style",  Choice, 0, 0, kDefaultStyles, Count(kDefaultStyles) },
         { LockDefault,  "Lock default style",   Check }
     };
-    constexpr Setting g_genRight[] = {
+    constexpr KhaosUI::Setting g_genRight[] = {
         { DodgeSheathed, "Dodge weapon sheathed", Check },
         { SpeedMethod,   "Speed penalty",         Choice, 0, 0, kSpeedMethods, Count(kSpeedMethods) },
         { SpeedRatio,    "Speed penalty ratio",   Slider, 0.f, 1.f },
@@ -198,14 +198,14 @@ namespace {
         { "BEHAVIOR & ACTIONS", g_genRight, Count(g_genRight), 1 }
     };
 
-    constexpr Setting g_ctrlLeft[] = {
+    constexpr KhaosUI::Setting g_ctrlLeft[] = {
         { CapDodgeKey,   "Capture Dodge key (KB/Mouse/Pad)", Action },
         { CapToggleKey,  "Capture Style Toggle key",         Action },
         { CapSneakKey,   "Capture Sneak key (Swap)",         Action },
         { GamepadCompat, "Gamepad compatibility",            Check },
         { SneakStyle,    "Sneak style",                      Choice, 0, 0, kSneakStyles, Count(kSneakStyles) }
     };
-    constexpr Setting g_ctrlRight[] = {
+    constexpr KhaosUI::Setting g_ctrlRight[] = {
         { SprintTap,    "Sprint tap dodge",     Check },
         { SprintThresh, "Sprint tap time (s)",  Slider, 0.08f, 0.50f },
         { DoubleTap,    "Double-tap Sprint",    Check },
@@ -216,7 +216,7 @@ namespace {
         { "SPRINT & BUFFER", g_ctrlRight, Count(g_ctrlRight), 1 }
     };
 
-    constexpr Setting g_movLeft[] = {
+    constexpr KhaosUI::Setting g_movLeft[] = {
         { Way8,           "8-way dodge",          Check },
         { DodgeInPlace,   "Dodge in place",       Check },
         { MultiDodge,     "Multi-dodge",          Check },
@@ -227,7 +227,7 @@ namespace {
         { AtkCancel,      "Attack cancel",        Check },
         { PowerAtkCancel, "Power attack cancel",  Check }
     };
-    constexpr Setting g_movRight[] = {
+    constexpr KhaosUI::Setting g_movRight[] = {
         { OrbitDodge,     "Orbit dodge",         Check },
         { MultF,          "Forward speed mult",  Slider, 0.50f, 2.00f },
         { MultS,          "Side speed mult",     Slider, 0.50f, 2.00f },
@@ -241,7 +241,7 @@ namespace {
         { "ORBIT & ATTACK", g_movRight, Count(g_movRight), 1 }
     };
 
-    constexpr Setting g_ifLeft[] = {
+    constexpr KhaosUI::Setting g_ifLeft[] = {
         { IFrameMode, "i-Frame mode",       Choice, 0, 0, kIFrameModes, Count(kIFrameModes) },
         { RollIFrame, "Roll i-Frame (s)",   Slider, 0.05f, 0.90f },
         { StepIFrame, "Step i-Frame (s)",   Slider, 0.05f, 0.80f },
@@ -249,7 +249,7 @@ namespace {
         { PerfDodge,  "Perfect dodge",      Check },
         { PerfWin,    "Perfect window (s)", Slider, 0.05f, 0.40f }
     };
-    constexpr Setting g_ifRight[] = {
+    constexpr KhaosUI::Setting g_ifRight[] = {
         { UseStamPct, "Use stamina (%)",       Check },
         { RollCost,   "Roll stamina cost",     Slider, 0.f, 60.f },
         { StepCost,   "Step stamina cost",     Slider, 0.f, 60.f },
@@ -261,7 +261,7 @@ namespace {
         { "STAMINA COST", g_ifRight, Count(g_ifRight), 1 }
     };
 
-    constexpr Setting g_npcLeft[] = {
+    constexpr KhaosUI::Setting g_npcLeft[] = {
         { NpcEnabled,  "NPC dodge AI",          Check },
         { NpcIFrame,   "NPC i-Frames",          Check },
         { NpcFreq,     "NPC frequency",         Choice, 0, 0, kNpcFreqs, Count(kNpcFreqs) },
@@ -273,7 +273,7 @@ namespace {
         { ScaleArmor,  "Scale cost by armor",   Check },
         { NpcDodgeAtk, "NPC dodge attack",      Check }
     };
-    constexpr Setting g_npcRight[] = {
+    constexpr KhaosUI::Setting g_npcRight[] = {
         { DynSwitch,      "Dynamic system switch",  Check },
         { AutoWeapon,     "Auto-detect weapon pack",Check },
         { EnableBDI,      "Enable BDI sync",        Check },
