@@ -58,6 +58,18 @@ namespace SkyDodgeLE::Inject {
                 return;
             }
 
+            // Structural LE 32-bit offset probe (before modifying arrays)
+            const auto st = InspectGraphStructure(pf);
+            _MESSAGE("SkyDodgeLE [Struct]: '%s' graphData=%d(sz=%d sdPtr=0x%X varInf=0x%X evInf=0x%X vvPtr=0x%X wordOff=0x%X/%d) SM=%u transArr=%u clips=%u bestSM(states=%d @0x%X wcPtr=0x%X name='%s' @0x%X) sampleClip='%s'.",
+                path,
+                st.hasGraphData ? 1 : 0, st.graphDataSize,
+                st.stringDataPtrOff, st.varInfosOff, st.eventInfosOff,
+                st.varValuesPtrOff, st.wordValuesOff, st.wordValuesCount,
+                st.stateMachineCount, st.transArrayCount, st.clipGenCount,
+                st.bestSmStatesCount, st.bestSmStatesOff, st.bestSmWildcardPtrOff,
+                st.bestSmName.c_str(), st.bestSmNamePtrOff,
+                st.sampleClipName.c_str());
+
             const auto gr = GraftDodgeSymbols(pf);
             if (!gr.ok) {
                 _WARNING("SkyDodgeLE [Inject]: '%s' GraftDodgeSymbols FAILED.", path);

@@ -1,5 +1,6 @@
 #include "BehaviorGraft32.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -167,6 +168,139 @@ namespace SkyDodgeLE::Inject {
         res.addedVars   = AppendBatchToStringArray(pf, varField, kDodgeVars, 6, res.varsAfter);
         res.ok = (res.addedEvents >= 0 && res.addedVars >= 0);
         return res;
+    }
+
+
+    GraphStructInfo InspectGraphStructure(const Packfile32& pf) {
+        GraphStructInfo info{};
+        if (pf.PtrSize() != 4u) return info;
+
+        const HkxObject* sd = FindStringDataObj(pf);
+        const std::uint32_t sdOff = sd ? sd->offset : 0u;
+        const std::int32_t numEvents = sd ? pf.ArrayAt(sdOff + kEventNamesOffset).size : 0;
+        const std::int32_t numVars   = sd ? pf.ArrayAt(sdOff + kVariableNamesOffset).size : 0;
+
+        // Build sorted list of object offsets to derive safe upper-bound sizes
+        std::vector<std::uint32_t> sortedOffs;
+        sortedOffs.reserve(pf.Objects().size());
+        for (const auto& o : pf.Objects()) sortedOffs.push_back(o.offset);
+        std::sort(sortedOffs.begin(), sortedOffs.end());
+
+        auto objSize = [&](const HkxObject& o) -> std::uint32_t {
+            auto it = std::upper_bound(sortedOffs.begin(), sortedOffs.end(), o.offset);
+            if (it != sortedOffs.end() && *it > o.offset) {
+                std::uint32_t diff = *it - o.offset;
+                return (diff > 0x200u) ? 0x200u : diff;
+            }
+            return 0x100u;
+        };
+
+        auto objAt = [&](std::uint32_t off) -> const HkxObject* {
+            return pf.ObjectAt(off);
+        };
+
+        const HkxObject* gdObj = nullptr;
+        const HkxObject* vvObj = nullptr;
+        for (const auto& o : pf.Objects()) {
+            const auto cls = pf.ClassOf(o);
+            const std::uint32_t sz = objSize(o);
+            if (cls == "hkbBehaviorGraphData") {
+                gdObj = &o;
+            } else if (cls == "hkbVariableValueSet") {
+                vvObj = &o;
+            } else if (cls == "hkbStateMachine") {
+                info.stateMachineCount++;
+                for (std::uint32_t rel = 0; rel + 12u <= sz; rel += 4u) {
+                    const auto arr = pf.ArrayAt(o.offset + rel);
+                    if (!arr.hasData || arr.size <= 0 || arr.size > 512) continue;
+                    const auto firstPtr = pf.PointerAt(arr.dataOffset);
+                    if (!firstPtr) continue;
+                    if (const HkxObject* elem = objAt(*firstPtr)) {
+                        if (pf.ClassOf(*elem) == "hkbStateMachineStateInfo") {
+                            if (arr.size > info.bestSmStatesCount) {
+                                info.bestSmStatesCount = arr.size;
+                                info.bestSmOff = o.offset;
+                                info.bestSmStatesOff = static_cast<std::int32_t>(rel);
+                                info.bestSmWildcardPtrOff = -1;
+                                info.bestSmNamePtrOff = -1;
+                                info.bestSmName.clear();
+                                for (std::uint32_t r2 = 0; r2 + 4u <= sz; r2 += 4u) {
+                                    if (const auto wp = pf.PointerAt(o.offset + r2)) {
+                                        if (const HkxObject* wObj = objAt(*wp)) {
+                                            if (pf.ClassOf(*wObj) == "hkbStateMachineTransitionInfoArray") {
+                                                info.bestSmWildcardPtrOff = static_cast<std::int32_t>(r2);
+                                            }
+                                        }
+                                    }
+                                    if (info.bestSmNamePtrOff < 0 && r2 >= 0x10u && r2 <= 0x40u) {
+                                        const auto s = pf.StringAt(o.offset + r2);
+                                        if (!s.empty() && s.size() < 64 &&
+                                            (s.find("Behavior") != std::string::npos ||
+                                             s.find("SM") != std::string::npos ||
+                                             s.find("State") != std::string::npos)) {
+                                            info.bestSmNamePtrOff = static_cast<std::int32_t>(r2);
+                                            info.bestSmName = s;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (cls == "hkbStateMachineTransitionInfoArray") {
+                info.transArrayCount++;
+            } else if (cls == "hkbClipGenerator") {
+                info.clipGenCount++;
+                if (info.sampleClipName.empty()) {
+                    for (std::uint32_t rel = 0x18u; rel + 4u <= sz && rel <= 0x48u; rel += 4u) {
+                        const auto s = pf.StringAt(o.offset + rel);
+                        if (s.size() >= 5 && s.find(".hkx") != std::string::npos) {
+                            info.sampleClipName = s;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (gdObj) {
+            const std::uint32_t gsz = objSize(*gdObj);
+            info.hasGraphData = true;
+            info.graphDataOff = gdObj->offset;
+            info.graphDataSize = static_cast<std::int32_t>(gsz);
+            for (std::uint32_t rel = 0; rel + 4u <= gsz; rel += 4u) {
+                if (const auto ptr = pf.PointerAt(gdObj->offset + rel)) {
+                    if (sd && *ptr == sdOff) {
+                        info.stringDataPtrOff = static_cast<std::int32_t>(rel);
+                    }
+                    if (vvObj && *ptr == vvObj->offset) {
+                        info.varValuesPtrOff = static_cast<std::int32_t>(rel);
+                    }
+                }
+                if (rel + 12u <= gsz) {
+                    const auto arr = pf.ArrayAt(gdObj->offset + rel);
+                    if (arr.hasData && numVars > 0 && arr.size == numVars && info.varInfosOff < 0) {
+                        info.varInfosOff = static_cast<std::int32_t>(rel);
+                    } else if (arr.hasData && numEvents > 0 && arr.size == numEvents && info.eventInfosOff < 0) {
+                        info.eventInfosOff = static_cast<std::int32_t>(rel);
+                    }
+                }
+            }
+        }
+
+        if (vvObj) {
+            const std::uint32_t vsz = objSize(*vvObj);
+            for (std::uint32_t rel = 0; rel + 12u <= vsz; rel += 4u) {
+                const auto arr = pf.ArrayAt(vvObj->offset + rel);
+                if (arr.hasData && numVars > 0 && arr.size == numVars) {
+                    info.wordValuesOff = static_cast<std::int32_t>(rel);
+                    info.wordValuesCount = arr.size;
+                    break;
+                }
+            }
+        }
+
+        return info;
     }
 
 }

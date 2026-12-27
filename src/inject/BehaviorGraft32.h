@@ -46,4 +46,33 @@ namespace SkyDodgeLE::Inject {
     // Batch-appends all missing SkyDodge events and variables (1 allocation per array).
     GraftResult GraftDodgeSymbols(Packfile32& pf);
 
+    // Structural summary of LE 32-bit Havok objects needed for full state/transition grafting.
+    struct GraphStructInfo {
+        bool hasGraphData = false;
+        std::uint32_t graphDataOff = 0;
+        std::int32_t graphDataSize = 0;
+        std::int32_t stringDataPtrOff = -1;
+        std::int32_t varInfosOff = -1;
+        std::int32_t eventInfosOff = -1;
+        std::int32_t varValuesPtrOff = -1;
+        std::int32_t wordValuesOff = -1;
+        std::int32_t wordValuesCount = 0;
+
+        std::uint32_t stateMachineCount = 0;
+        std::uint32_t transArrayCount = 0;
+        std::uint32_t clipGenCount = 0;
+
+        // Top hkbStateMachine (most states) for root combat reference
+        std::uint32_t bestSmOff = 0;
+        std::int32_t bestSmStatesOff = -1;
+        std::int32_t bestSmStatesCount = 0;
+        std::int32_t bestSmWildcardPtrOff = -1;
+        std::int32_t bestSmNamePtrOff = -1;
+        std::string bestSmName;
+        std::string sampleClipName;
+    };
+
+    // Scans a parsed LE 32-bit behavior Packfile32 to discover exact struct field offsets.
+    GraphStructInfo InspectGraphStructure(const Packfile32& pf);
+
 }
