@@ -72,4 +72,22 @@ namespace SkyDodgeLE::Inject {
     // Inspects wildcardTransitions (offset 0x68 in LE 32-bit hkbStateMachine) for a given SM object offset.
     WildcardInfo InspectWildcardTransitions(const Packfile32& pf, std::uint32_t smOffset);
 
+    struct WildcardGraftResult {
+        bool ok = false;
+        std::uint32_t stride = 0;
+        std::int32_t eventIdOff = -1;
+        std::int32_t oldCount = 0;
+        std::int32_t newCount = 0;
+        std::int32_t addedCount = 0;
+        std::string smName;
+    };
+
+    // Appends wildcard transitions for the 16 directional dodge events (SD_Step* / SD_Roll*)
+    // into an LE 32-bit hkbStateMachine's wildcardTransitions array (offset 0x68).
+    // Auto-detects element stride & eventId offset from existing transitions.
+    WildcardGraftResult GraftWildcardTransitions(
+        Packfile32& pf,
+        std::uint32_t smOffset,
+        std::int32_t targetStateId);
+
 }

@@ -369,4 +369,166 @@ namespace SkyDodgeLE::Inject {
         return wi;
     }
 
+
+    WildcardGraftResult GraftWildcardTransitions(
+        Packfile32& pf,
+        std::uint32_t smOffset,
+        std::int32_t targetStateId)
+    {
+        WildcardGraftResult res{};
+        if (pf.PtrSize() != 4u) return res;
+
+        const HkxObject* sm = pf.ObjectAt(smOffset);
+        if (!sm || pf.ClassOf(*sm) != "hkbStateMachine") return res;
+        res.smName = std::string(pf.StringAt(smOffset + kSmNameOffset));
+
+        const auto wcPtr = pf.PointerAt(smOffset + kSmWildcardsOffset);
+        if (!wcPtr) return res;
+        const HkxObject* wcObj = pf.ObjectAt(*wcPtr);
+        if (!wcObj || pf.ClassOf(*wcObj) != "hkbStateMachineTransitionInfoArray") return res;
+
+        // Verified LE 32-bit offset from v0.15 log: arrOff = 0x08.
+        constexpr std::uint32_t kWcTransArrOff = 0x08u;
+        const auto arr = pf.ArrayAt(wcObj->offset + kWcTransArrOff);
+        if (!arr.hasData || arr.size <= 0 || arr.size > 512) return res;
+        res.oldCount = arr.size;
+
+        const HkxObject* sd = FindFirstClass(pf, "hkbBehaviorGraphStringData");
+        if (!sd) return res;
+        const std::uint32_t evField = sd->offset + kEventNamesOffset;
+        const auto evArr = pf.ArrayAt(evField);
+        if (!evArr.hasData || evArr.size <= 0) return res;
+
+        const std::uint8_t* raw = pf.RawData();
+        auto readI32 = [&](std::uint32_t off) -> std::int32_t {
+            std::int32_t v = 0;
+            std::memcpy(&v, raw + off, sizeof(v));
+            return v;
+        };
+
+        // 1) Detect eventId offset inside element [0] (same heuristic verified in v0.15).
+        std::int32_t evOff = -1;
+        for (std::uint32_t off = 0x14u; off <= 0x2Cu; off += 4u) {
+            const std::int32_t evId = readI32(arr.dataOffset + off);
+            const std::int32_t toId = readI32(arr.dataOffset + off + 4u);
+            if (evId >= 0 && evId < evArr.size && toId >= 0 && toId < 500) {
+                const auto name = pf.StringAt(evArr.dataOffset + static_cast<std::uint32_t>(evId) * 4u);
+                if (!name.empty()) {
+                    evOff = static_cast<std::int32_t>(off);
+                    break;
+                }
+            }
+        }
+        if (evOff < 0) return res;
+        res.eventIdOff = evOff;
+
+        // 2) Auto-detect element stride by checking where element [1] also yields a valid eventId & toStateId.
+        //    (Havok hk_2010 32-bit hkbStateMachine::TransitionInfo is typically 0x38, 0x3C, or 0x40 bytes.)
+        std::uint32_t stride = 0;
+        if (arr.size >= 2) {
+            const std::uint32_t kCandidates[] = { 0x38u, 0x3Cu, 0x40u, 0x34u, 0x44u, 0x48u };
+            for (std::uint32_t cand : kCandidates) {
+                const std::int32_t ev1 = readI32(arr.dataOffset + cand + static_cast<std::uint32_t>(evOff));
+                const std::int32_t to1 = readI32(arr.dataOffset + cand + static_cast<std::uint32_t>(evOff) + 4u);
+                if (ev1 >= 0 && ev1 < evArr.size && to1 >= 0 && to1 < 500) {
+                    const auto n1 = pf.StringAt(evArr.dataOffset + static_cast<std::uint32_t>(ev1) * 4u);
+                    if (!n1.empty()) {
+                        // Extra check: if arr.size >= 3, verify element [2] as well.
+                        bool ok2 = true;
+                        if (arr.size >= 3) {
+                            const std::int32_t ev2 = readI32(arr.dataOffset + cand * 2u + static_cast<std::uint32_t>(evOff));
+                            const std::int32_t to2 = readI32(arr.dataOffset + cand * 2u + static_cast<std::uint32_t>(evOff) + 4u);
+                            ok2 = (ev2 >= 0 && ev2 < evArr.size && to2 >= 0 && to2 < 500);
+                        }
+                        if (ok2) {
+                            stride = cand;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (stride == 0) {
+            // Safe fallback using next sorted object offset
+            std::vector<std::uint32_t> offs;
+            offs.reserve(pf.Objects().size());
+            for (const auto& o : pf.Objects()) offs.push_back(o.offset);
+            std::sort(offs.begin(), offs.end());
+            auto it = std::upper_bound(offs.begin(), offs.end(), arr.dataOffset);
+            if (it != offs.end() && *it > arr.dataOffset) {
+                const std::uint32_t avail = *it - arr.dataOffset;
+                const std::uint32_t guess = (avail / static_cast<std::uint32_t>(arr.size)) & ~3u;
+                if (guess >= 0x30u && guess <= 0x50u) stride = guess;
+            }
+        }
+        if (stride == 0) return res;
+        res.stride = stride;
+
+        // 3) Collect event indices for the 16 directional dodge events (SD_Step* + SD_Roll*).
+        std::vector<std::int32_t> dodgeEvIds;
+        dodgeEvIds.reserve(16);
+        for (std::size_t i = 0; i < 16; ++i) {
+            const std::int32_t id = FindInStringArray(pf, evField, kDodgeEvents[i]);
+            if (id >= 0) {
+                // Skip if a wildcard transition for this event already exists.
+                bool exists = false;
+                for (std::int32_t j = 0; j < arr.size; ++j) {
+                    const std::uint32_t eOff = arr.dataOffset + static_cast<std::uint32_t>(j) * stride + static_cast<std::uint32_t>(evOff);
+                    if (readI32(eOff) == id) { exists = true; break; }
+                }
+                if (!exists) dodgeEvIds.push_back(id);
+            }
+        }
+
+        if (dodgeEvIds.empty()) {
+            res.newCount = res.oldCount;
+            res.ok = true;
+            return res;
+        }
+
+        // 4) Allocate new expanded transition array (old entries copied verbatim + 16 cloned templates).
+        const std::int32_t addCount = static_cast<std::int32_t>(dodgeEvIds.size());
+        const std::int32_t newCount = arr.size + addCount;
+        const std::uint32_t oldBytes = static_cast<std::uint32_t>(arr.size) * stride;
+        const std::uint32_t newBytes = static_cast<std::uint32_t>(newCount) * stride;
+        const std::uint32_t newArrOff = pf.AppendZeros(newBytes);
+
+        // Copy raw bytes of existing transitions.
+        pf.WriteRaw(newArrOff, raw + arr.dataOffset, oldBytes);
+
+        // Re-register any existing global/local pointer fixups inside the copied range so old pointers stay valid.
+        const auto globalsCopy = pf.GlobalFixups();
+        for (const auto& gf : globalsCopy) {
+            if (gf.src >= arr.dataOffset && gf.src < arr.dataOffset + oldBytes) {
+                const std::uint32_t rel = gf.src - arr.dataOffset;
+                pf.SetPointer(newArrOff + rel, gf.dst, true);
+            }
+        }
+
+        // Build clean template from entry [0] with pointer fields zeroed out (condition/transition = nullptr).
+        std::vector<std::uint8_t> tmpl(raw + arr.dataOffset, raw + arr.dataOffset + stride);
+        for (std::uint32_t pOff = 0x18u; pOff < static_cast<std::uint32_t>(evOff); pOff += 4u) {
+            std::uint32_t zero = 0u;
+            std::memcpy(tmpl.data() + pOff, &zero, sizeof(zero));
+        }
+
+        for (std::int32_t i = 0; i < addCount; ++i) {
+            const std::uint32_t dstOff = newArrOff + oldBytes + static_cast<std::uint32_t>(i) * stride;
+            const std::int32_t evId = dodgeEvIds[static_cast<std::size_t>(i)];
+            std::memcpy(tmpl.data() + static_cast<std::uint32_t>(evOff), &evId, sizeof(evId));
+            std::memcpy(tmpl.data() + static_cast<std::uint32_t>(evOff) + 4u, &targetStateId, sizeof(targetStateId));
+            pf.WriteRaw(dstOff, tmpl.data(), tmpl.size());
+        }
+
+        // Update hkArray header (ptr @ +0, size @ +4, cap @ +8).
+        pf.SetPointer(wcObj->offset + kWcTransArrOff, newArrOff, false);
+        pf.WriteValue<std::int32_t>(wcObj->offset + kWcTransArrOff + 4u, newCount);
+        pf.WriteValue<std::int32_t>(wcObj->offset + kWcTransArrOff + 8u, newCount);
+
+        res.newCount = newCount;
+        res.addedCount = addCount;
+        res.ok = true;
+        return res;
+    }
+
 }

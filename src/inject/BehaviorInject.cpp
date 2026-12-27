@@ -80,6 +80,14 @@ namespace SkyDodgeLE::Inject {
                 return;
             }
 
+            // v0.16: Graft 16 wildcard dodge transitions into 1HM_Behavior (verified offset 0x120, wcObj=0xDE7A0).
+            if (NormalizeKey(path).find("1hm_behavior.hkx") != std::string::npos) {
+                const auto wgr = GraftWildcardTransitions(pf, 0x120u, 0);
+                _MESSAGE("SkyDodgeLE [WC-GRAFT]: '%s' SM='%s' %s (stride=0x%X evOff=0x%X old=%d new=%d +%d).",
+                    path, wgr.smName.c_str(), wgr.ok ? "OK" : "FAILED",
+                    wgr.stride, wgr.eventIdOff, wgr.oldCount, wgr.newCount, wgr.addedCount);
+            }
+
             std::vector<std::uint8_t> grafted = pf.Write();
 
             Packfile32 verify;
