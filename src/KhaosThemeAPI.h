@@ -5,8 +5,6 @@
 #define KHAOS_UI_THEME_API_VERSION 1u
 #define KHAOS_UI_THEME_MAX_COLORS 64u
 
-// Stable KHA-OS color IDs. These deliberately do NOT expose Dear ImGui's enum values,
-// because ImGui may add/reorder color slots between versions used by different DLLs.
 enum KHAOS_UI_ThemeColor : uint32_t
 {
     KHAOS_UI_COLOR_TEXT = 0,
@@ -106,7 +104,6 @@ struct KHAOS_UI_ThemeSnapshot
     float tabBorderSize;
     float tabBarBorderSize;
 
-    // RGBA float colors indexed by KHAOS_UI_ThemeColor, not ImGuiCol.
     float colors[KHAOS_UI_THEME_MAX_COLORS][4];
     char themeName[64];
     char themePath[260];

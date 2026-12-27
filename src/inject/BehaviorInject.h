@@ -1,19 +1,17 @@
 #pragma once
 
 #include <cstdint>
-#include <string>
 #include <vector>
 
 namespace SkyDodgeLE::Inject {
 
-    // Phase 1 of Nemesis-free runtime behavior injection for Skyrim LE 1.9.32.0:
-    //   - Reads target behavior .hkx files (1hm_behavior.hkx, magicbehavior.hkx).
-    //   - Parses them in-memory using Packfile32 (Havok hk_2010 32-bit).
-    //   - Logs object/class/fixup stats & round-trip verification into SkyDodgeLE.log.
-    // Phase 2 will inject the 16 SD_Step*/SD_Roll* states, SD_DodgeStop trigger,
-    // and graph variables directly in RAM before the game loads character graphs.
+    // Reads a loose file relative to Skyrim LE root (e.g. "Data\\meshes\\...\\1hm_behavior.hkx").
+    bool LoadLooseFile(const char* relativePath, std::vector<std::uint8_t>& outBytes);
+
+    // Parses, batch-grafts SkyDodge symbols (17 events + 6 vars), re-parses to verify, and caches in memory.
     void ProbeInstalledBehaviors();
 
-    bool LoadLooseFile(const char* relativePath, std::vector<std::uint8_t>& outBytes);
+    // Returns pointer to grafted HKX bytes in memory (normalizes slashes and optional Data\ prefix).
+    const std::vector<std::uint8_t>* GetGraftedBehavior(const char* relativePath);
 
 }

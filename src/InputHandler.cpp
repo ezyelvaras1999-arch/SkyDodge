@@ -4,6 +4,14 @@
 
 extern void SkyDodgeLE_RefreshKeyLabels();
 
+void SkyDodgeLE_OnAsyncCaptured(int targetId, int device, std::uint32_t code) {
+    SkyDodgeLE::InputHandler::Get().ApplyCapturedInput(targetId, device, code);
+}
+
+void SkyDodgeLE_OnAsyncCancelled() {
+    SkyDodgeLE::InputHandler::Get().CancelCapture();
+}
+
 namespace SkyDodgeLE {
 
     InputHandler& InputHandler::Get() {
@@ -31,7 +39,7 @@ namespace SkyDodgeLE {
     void InputHandler::Register() {
         if (g_inputEventDispatcher && *g_inputEventDispatcher) {
             (*g_inputEventDispatcher)->AddEventSink(this);
-            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink (KB/Mouse/Gamepad + modal capture).");
+            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink (KB/Mouse/Gamepad + async key capture).");
         }
     }
 
@@ -39,8 +47,39 @@ namespace SkyDodgeLE {
         m_captureTarget = target;
         m_captureArmTick = GetTickCount();
         CapturePopup::Show(static_cast<int>(target));
-        _MESSAGE("SkyDodgeLE: capture armed (target=%d). Waiting for KB/Mouse/Gamepad (Esc cancels, Tab ignored).",
+        _MESSAGE("SkyDodgeLE: async capture armed (target=%d). Press a key or Esc to cancel.",
             static_cast<int>(target));
+    }
+
+    void InputHandler::ApplyCapturedInput(int targetId, int device, std::uint32_t code) {
+        if (m_captureTarget == CaptureTarget::None) return;
+        auto& cfg = Config::Get().Mutable();
+        const CaptureTarget tgt = static_cast<CaptureTarget>(targetId);
+        if (tgt == CaptureTarget::DodgeKey) {
+            cfg.dodgeDevice = device;
+            if (device == 0) cfg.dodgeKeyKeyboard = code;
+            else if (device == 1) cfg.dodgeKeyMouse = code;
+            else cfg.dodgeKeyGamepad = code;
+            _MESSAGE("SkyDodgeLE: async captured Dodge Input (device=%d code=%u).", device, code);
+        } else if (tgt == CaptureTarget::ToggleStyleKey) {
+            cfg.toggleStyleDevice = device;
+            cfg.dodgeStyleToggleKey = code;
+            _MESSAGE("SkyDodgeLE: async captured Dodge Style (device=%d code=%u).", device, code);
+        } else if (tgt == CaptureTarget::SneakKey) {
+            cfg.sneakKey = static_cast<int>(code);
+            _MESSAGE("SkyDodgeLE: async captured Sneak Input (device=%d code=%u).", device, code);
+        }
+        m_captureTarget = CaptureTarget::None;
+        CapturePopup::ShowCaptured(device, code);
+        Config::Get().Save();
+        SkyDodgeLE_RefreshKeyLabels();
+    }
+
+    void InputHandler::CancelCapture() {
+        if (m_captureTarget == CaptureTarget::None) return;
+        m_captureTarget = CaptureTarget::None;
+        CapturePopup::Close();
+        _MESSAGE("SkyDodgeLE: async capture cancelled (Esc).");
     }
 
     void InputHandler::QueueDodge() {
@@ -72,60 +111,12 @@ namespace SkyDodgeLE {
     EventResult InputHandler::ReceiveEvent(InputEvent** evns, InputEventDispatcher*) {
         if (!evns || !*evns) return kEvent_Continue;
 
-        auto& cfg = Config::Get().Mutable();
-
-        // While modal CapturePopup is armed, consume/block button events so KHA-OS doesn't react.
+        // While async capture popup is armed, block game/menu events so nothing reacts.
         if (m_captureTarget != CaptureTarget::None) {
-            for (InputEvent* e = *evns; e; e = e->next) {
-                if (e->eventType != InputEvent::kEventType_Button) continue;
-                auto* btn = static_cast<ButtonEvent*>(e);
-
-                float value = 0.0f;
-                memcpy(&value, &btn->flags, sizeof(value));
-                const bool isPressed = (value != 0.0f);
-                const bool isDown    = isPressed && (btn->timer == 0.0f);
-                if (!isDown) continue;
-
-                // Ignore the click/key that triggered the Action button.
-                if (GetTickCount() - m_captureArmTick < 220) {
-                    return kEvent_Abort;
-                }
-                if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 1) {
-                    m_captureTarget = CaptureTarget::None;
-                    CapturePopup::Close();
-                    _MESSAGE("SkyDodgeLE: key capture cancelled (Esc).");
-                    return kEvent_Abort;
-                }
-                if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 15) {
-                    _MESSAGE("SkyDodgeLE: capture ignored Tab (code=15).");
-                    return kEvent_Abort;
-                }
-
-                const int dev = (btn->deviceType == kDeviceType_Mouse) ? 1 :
-                                (btn->deviceType == kDeviceType_Gamepad) ? 2 : 0;
-                if (m_captureTarget == CaptureTarget::DodgeKey) {
-                    cfg.dodgeDevice = dev;
-                    if (dev == 0) cfg.dodgeKeyKeyboard = btn->keyMask;
-                    else if (dev == 1) cfg.dodgeKeyMouse = btn->keyMask;
-                    else cfg.dodgeKeyGamepad = btn->keyMask;
-                    _MESSAGE("SkyDodgeLE: captured Dodge Input (device=%d code=%u).", dev, btn->keyMask);
-                } else if (m_captureTarget == CaptureTarget::ToggleStyleKey) {
-                    cfg.toggleStyleDevice = dev;
-                    cfg.dodgeStyleToggleKey = btn->keyMask;
-                    _MESSAGE("SkyDodgeLE: captured Dodge Style (device=%d code=%u).", dev, btn->keyMask);
-                } else if (m_captureTarget == CaptureTarget::SneakKey) {
-                    cfg.sneakKey = static_cast<int>(btn->keyMask);
-                    _MESSAGE("SkyDodgeLE: captured Sneak Input (device=%d code=%u).", dev, btn->keyMask);
-                }
-                CapturePopup::ShowCaptured(dev, btn->keyMask);
-                m_captureTarget = CaptureTarget::None;
-                Config::Get().Save();
-                SkyDodgeLE_RefreshKeyLabels();
-                return kEvent_Abort;
-            }
             return kEvent_Abort;
         }
 
+        auto& cfg = Config::Get().Mutable();
         if (IsAnyMenuOpen() || !cfg.modEnabled) return kEvent_Continue;
 
         for (InputEvent* e = *evns; e; e = e->next) {

@@ -21,6 +21,8 @@ namespace SkyDodgeLE {
         int GetDirection8(float& outX, float& outY);
 
         void BeginCapture(CaptureTarget target);
+        void ApplyCapturedInput(int targetId, int device, std::uint32_t code);
+        void CancelCapture();
         CaptureTarget GetCaptureTarget() const { return m_captureTarget; }
 
         EventResult ReceiveEvent(InputEvent** evns, InputEventDispatcher* dispatcher) override;

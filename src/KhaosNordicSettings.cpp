@@ -309,7 +309,7 @@ namespace {
     const Page g_page = {
         1, sizeof(Page),
         "SCRIPT-FREE 8-WAY DODGE   /   NEMESIS-FREE INJECT",
-        "VERSION 0.11",
+        "VERSION 0.12",
         g_tabs, Count(g_tabs),
         Read, Write
     };

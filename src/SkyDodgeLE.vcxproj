@@ -90,6 +90,7 @@
     <ClInclude Include="KhaosIntegrator.h" />
     <ClInclude Include="FrameTick.h" />
     <ClInclude Include="CapturePopup.h" />
+    <ClInclude Include="KhaosThemeAPI.h" />
     <ClInclude Include="inject\HkxPackfile32.h" />
     <ClInclude Include="inject\BehaviorGraft32.h" />
     <ClInclude Include="inject\BehaviorInject.h" />

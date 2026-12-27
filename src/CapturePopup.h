@@ -1,20 +1,18 @@
 #pragma once
+
 #include <cstdint>
 
 namespace SkyDodgeLE::CapturePopup {
-
-    // Opens a topmost Win32 dark Nordic-style popup for live input capture.
-    // The input box starts EMPTY while listening, displays the captured key name
-    // immediately when pressed, and closes automatically after ~380ms.
+    // Shows Nordic-themed capture popup and starts async key capture (matches KHAOS.dll).
+    // targetId: 1 = Dodge Input, 2 = Dodge Style, 3 = Sneak Input
     void Show(int targetId);
 
-    // Displays the captured input name inside the highlighted box and schedules auto-close.
+    // Displays captured input name inside the highlighted slot and auto-closes after ~420ms.
     void ShowCaptured(int device, std::uint32_t code);
 
-    // Closes immediately (e.g., on Esc cancel).
+    // Immediately hides the popup and restores previous foreground window focus.
     void Close();
 
-    // Formats a Skyrim DX scancode / mouse button / gamepad button into a readable name.
+    // Formats a readable name for a Skyrim LE input (device: 0=KB DI scan code, 1=Mouse, 2=Gamepad).
     const char* FormatInputName(int device, std::uint32_t code);
-
 }

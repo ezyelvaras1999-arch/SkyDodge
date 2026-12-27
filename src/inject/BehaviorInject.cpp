@@ -4,6 +4,8 @@
 #include "../pch.h"
 
 #include <windows.h>
+#include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <string>
 #include <unordered_map>
@@ -19,6 +21,18 @@ namespace SkyDodgeLE::Inject {
         };
 
         std::unordered_map<std::string, std::vector<std::uint8_t>> g_graftedCache;
+
+        std::string NormalizeKey(const char* path) {
+            if (!path) return {};
+            std::string s(path);
+            std::replace(s.begin(), s.end(), '/', '\\');
+            std::transform(s.begin(), s.end(), s.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (s.rfind("data\\", 0) == 0) {
+                s.erase(0, 5);
+            }
+            return s;
+        }
 
         void ProbeAndGraftOne(const char* path) {
             std::vector<std::uint8_t> bytes;
@@ -52,7 +66,6 @@ namespace SkyDodgeLE::Inject {
 
             std::vector<std::uint8_t> grafted = pf.Write();
 
-            // Roundtrip verification: re-parse the freshly grafted 32-bit HKX in memory.
             Packfile32 verify;
             std::string verr;
             const bool reparseOk = verify.Parse(grafted, verr);
@@ -71,7 +84,9 @@ namespace SkyDodgeLE::Inject {
                 after.foundDodgeVars, after.totalDodgeVars);
 
             if (reparseOk) {
-                g_graftedCache[path] = std::move(grafted);
+                const std::string key = NormalizeKey(path);
+                g_graftedCache[key] = std::move(grafted);
+                _MESSAGE("SkyDodgeLE [Inject]: cached key '%s'.", key.c_str());
             }
         }
     }
@@ -96,6 +111,12 @@ namespace SkyDodgeLE::Inject {
         }
         _MESSAGE("SkyDodgeLE [Inject]: cached %u grafted behavior packfile(s) in memory.",
             static_cast<unsigned>(g_graftedCache.size()));
+    }
+
+    const std::vector<std::uint8_t>* GetGraftedBehavior(const char* relativePath) {
+        const std::string key = NormalizeKey(relativePath);
+        auto it = g_graftedCache.find(key);
+        return (it != g_graftedCache.end()) ? &it->second : nullptr;
     }
 
 }
