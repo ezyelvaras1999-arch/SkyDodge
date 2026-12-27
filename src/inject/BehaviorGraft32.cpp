@@ -312,4 +312,61 @@ namespace SkyDodgeLE::Inject {
         return out;
     }
 
+
+    WildcardInfo InspectWildcardTransitions(const Packfile32& pf, std::uint32_t smOffset) {
+        WildcardInfo wi{};
+        if (pf.PtrSize() != 4u) return wi;
+
+        const HkxObject* sm = pf.ObjectAt(smOffset);
+        if (!sm || pf.ClassOf(*sm) != "hkbStateMachine") return wi;
+
+        wi.smOffset = smOffset;
+        wi.smName = std::string(pf.StringAt(smOffset + kSmNameOffset));
+
+        const auto wcPtr = pf.PointerAt(smOffset + kSmWildcardsOffset);
+        if (!wcPtr) return wi;
+
+        const HkxObject* wcObj = pf.ObjectAt(*wcPtr);
+        if (!wcObj || pf.ClassOf(*wcObj) != "hkbStateMachineTransitionInfoArray") return wi;
+
+        wi.hasWildcardObj = true;
+        wi.wcObjOffset = wcObj->offset;
+
+        // Scan hkArray header inside hkbStateMachineTransitionInfoArray (LE 32-bit typically @ 0x08).
+        for (std::uint32_t rel = 0x04u; rel <= 0x1Cu; rel += 4u) {
+            const auto arr = pf.ArrayAt(wcObj->offset + rel);
+            if (arr.hasData && arr.size > 0 && arr.size <= 512) {
+                wi.transArrayOff = static_cast<std::int32_t>(rel);
+                wi.transCount = arr.size;
+                wi.transDataOff = arr.dataOffset;
+                break;
+            }
+        }
+
+        // Read first transition's eventId & toStateId candidates (scan LE offsets 0x18..0x34).
+        if (wi.transCount > 0 && wi.transDataOff > 0) {
+            const HkxObject* sd = FindFirstClass(pf, "hkbBehaviorGraphStringData");
+            const auto evArr = sd ? pf.ArrayAt(sd->offset + kEventNamesOffset) : decltype(pf.ArrayAt(0)){};
+            const std::uint8_t* raw = pf.RawData();
+            auto readI32 = [&](std::uint32_t off) -> std::int32_t {
+                std::int32_t v = 0;
+                std::memcpy(&v, raw + off, sizeof(v));
+                return v;
+            };
+            // In Havok hk_2010 32-bit TransitionInfo: eventId & toStateId sit right after pointers
+            // (typical LE: eventId @ +0x1C or +0x20, toStateId right after at +4).
+            for (std::uint32_t off = 0x14u; off <= 0x2Cu; off += 4u) {
+                const std::int32_t evId = readI32(wi.transDataOff + off);
+                const std::int32_t toId = readI32(wi.transDataOff + off + 4u);
+                if (evId >= 0 && evId < evArr.size && toId >= 0 && toId < 500) {
+                    wi.sampleEventId = evId;
+                    wi.sampleToStateId = toId;
+                    wi.sampleEventName = std::string(pf.StringAt(evArr.dataOffset + static_cast<std::uint32_t>(evId) * 4u));
+                    if (!wi.sampleEventName.empty()) break;
+                }
+            }
+        }
+        return wi;
+    }
+
 }

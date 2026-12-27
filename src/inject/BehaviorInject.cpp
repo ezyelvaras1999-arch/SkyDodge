@@ -63,6 +63,13 @@ namespace SkyDodgeLE::Inject {
             for (const auto& sm : sms) {
                 _MESSAGE("SkyDodgeLE [SM]: '%s' -> '%s' (off=0x%X states=%d wc=%d).",
                     path, sm.name.c_str(), sm.offset, sm.statesCount, sm.hasWildcards ? 1 : 0);
+                if (sm.hasWildcards && (sm.name == "1HM_Behavior" || sm.name == "1HM_AttackBehavior" || sm.name == "MagicBehavior")) {
+                    const auto wi = InspectWildcardTransitions(pf, sm.offset);
+                    _MESSAGE("SkyDodgeLE [WC]: '%s' SM='%s' wcObj=0x%X arrOff=0x%X count=%d dataOff=0x%X sample(evId=%d '%s' -> stateId=%d).",
+                        path, wi.smName.c_str(), wi.wcObjOffset, wi.transArrayOff,
+                        wi.transCount, wi.transDataOff,
+                        wi.sampleEventId, wi.sampleEventName.c_str(), wi.sampleToStateId);
+                }
             }
 
             const auto gr = GraftDodgeSymbols(pf);

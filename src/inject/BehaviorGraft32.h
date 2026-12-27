@@ -56,4 +56,20 @@ namespace SkyDodgeLE::Inject {
     // Returns top combat/locomotion/root hkbStateMachine candidates (verified offsets: name@0x20, states@0x5C, wildcards@0x68).
     std::vector<StateMachineCandidate> FindCombatStateMachines(const Packfile32& pf);
 
+    struct WildcardInfo {
+        bool hasWildcardObj = false;
+        std::uint32_t smOffset = 0;
+        std::uint32_t wcObjOffset = 0;
+        std::int32_t transArrayOff = -1;
+        std::int32_t transCount = 0;
+        std::uint32_t transDataOff = 0;
+        std::int32_t sampleEventId = -1;
+        std::int32_t sampleToStateId = -1;
+        std::string smName;
+        std::string sampleEventName;
+    };
+
+    // Inspects wildcardTransitions (offset 0x68 in LE 32-bit hkbStateMachine) for a given SM object offset.
+    WildcardInfo InspectWildcardTransitions(const Packfile32& pf, std::uint32_t smOffset);
+
 }
