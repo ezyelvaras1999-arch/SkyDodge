@@ -4,6 +4,7 @@
 #include "FrameTick.h"
 #include "IFrameManager.h"
 #include "InputHandler.h"
+#include "inject/BehaviorInject.h"
 
 const _LookupREFRByHandle LookupREFRByHandle = (_LookupREFRByHandle)0x004A9180;
 
@@ -110,6 +111,7 @@ namespace {
             SkyDodgeLE::InputHandler::Get().Register();
             InstallPlayerAnimGraphHook();
             InstallHealthDamageHooks();
+            SkyDodgeLE::Inject::ProbeInstalledBehaviors();
             const bool ftOk = SkyDodgeLE::FrameTick::Install();
             _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, frameTick=%d, hdHook=%d).",
                 SkyDodgeLE::Config::Get().Data().eventProfileName.c_str(),
@@ -128,7 +130,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 9;
+        info->version = 10;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -148,7 +150,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.9 loaded (KHA-OS Nordic 6.1, KB/Mouse/Gamepad capture, no stamina loss on reject).");
+        _MESSAGE("SkyDodgeLE v0.10 loaded (KHA-OS Nordic 6.1, CapturePopup, Packfile32/BehaviorGraft32).");
         return true;
     }
 }

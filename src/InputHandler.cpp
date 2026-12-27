@@ -1,5 +1,6 @@
 #include "InputHandler.h"
 #include "Config.h"
+#include "CapturePopup.h"
 
 namespace SkyDodgeLE {
 
@@ -35,6 +36,7 @@ namespace SkyDodgeLE {
     void InputHandler::BeginCapture(CaptureTarget target) {
         m_captureTarget = target;
         m_captureArmTick = GetTickCount();
+        CapturePopup::Show(static_cast<int>(target));
         _MESSAGE("SkyDodgeLE: capture armed (target=%d). Press KB/Mouse/Gamepad input (Esc cancels, Tab ignored).",
             static_cast<int>(target));
     }
@@ -89,6 +91,7 @@ namespace SkyDodgeLE {
                 }
                 if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 1) {
                     m_captureTarget = CaptureTarget::None;
+                    CapturePopup::Close();
                     _MESSAGE("SkyDodgeLE: key capture cancelled (Esc).");
                     continue;
                 }
@@ -113,6 +116,7 @@ namespace SkyDodgeLE {
                     cfg.sneakKey = static_cast<int>(btn->keyMask);
                     _MESSAGE("SkyDodgeLE: captured Sneak Swap key (device=%d code=%u).", dev, btn->keyMask);
                 }
+                CapturePopup::ShowCaptured(dev, btn->keyMask);
                 m_captureTarget = CaptureTarget::None;
                 Config::Get().Save();
                 continue;

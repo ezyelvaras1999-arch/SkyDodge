@@ -295,7 +295,7 @@ namespace {
     constexpr Page g_page = {
         1, sizeof(Page),
         "SCRIPT-FREE 8-WAY DODGE   /   TUDM + TK + DMCO",
-        "VERSION 0.9.2",
+        "VERSION 0.10",
         g_tabs, Count(g_tabs),
         Read, Write
     };

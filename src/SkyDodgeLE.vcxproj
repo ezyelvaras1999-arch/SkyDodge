@@ -71,6 +71,10 @@
     <ClCompile Include="NPCDodgeAI.cpp" />
     <ClCompile Include="KhaosNordicSettings.cpp" />
     <ClCompile Include="FrameTick.cpp" />
+    <ClCompile Include="CapturePopup.cpp" />
+    <ClCompile Include="inject\HkxPackfile32.cpp" />
+    <ClCompile Include="inject\BehaviorGraft32.cpp" />
+    <ClCompile Include="inject\BehaviorInject.cpp" />
     <None Include="exports.def" />
   </ItemGroup>
   <ItemGroup>
@@ -83,9 +87,12 @@
     <ClInclude Include="NPCDodgeAI.h" />
     
     <ClInclude Include="KhaosAPI.h" />
-    <ClInclude Include="KhaosThemeAPI.h" />
     <ClInclude Include="KhaosIntegrator.h" />
     <ClInclude Include="FrameTick.h" />
+    <ClInclude Include="CapturePopup.h" />
+    <ClInclude Include="inject\HkxPackfile32.h" />
+    <ClInclude Include="inject\BehaviorGraft32.h" />
+    <ClInclude Include="inject\BehaviorInject.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>
