@@ -2,6 +2,8 @@
 #include "Config.h"
 #include "CapturePopup.h"
 
+extern void SkyDodgeLE_RefreshKeyLabels();
+
 namespace SkyDodgeLE {
 
     InputHandler& InputHandler::Get() {
@@ -29,7 +31,7 @@ namespace SkyDodgeLE {
     void InputHandler::Register() {
         if (g_inputEventDispatcher && *g_inputEventDispatcher) {
             (*g_inputEventDispatcher)->AddEventSink(this);
-            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink (KB/Mouse/Gamepad + live capture).");
+            _MESSAGE("SkyDodgeLE: registered g_inputEventDispatcher sink (KB/Mouse/Gamepad + modal capture).");
         }
     }
 
@@ -37,7 +39,7 @@ namespace SkyDodgeLE {
         m_captureTarget = target;
         m_captureArmTick = GetTickCount();
         CapturePopup::Show(static_cast<int>(target));
-        _MESSAGE("SkyDodgeLE: capture armed (target=%d). Press KB/Mouse/Gamepad input (Esc cancels, Tab ignored).",
+        _MESSAGE("SkyDodgeLE: capture armed (target=%d). Waiting for KB/Mouse/Gamepad (Esc cancels, Tab ignored).",
             static_cast<int>(target));
     }
 
@@ -71,33 +73,32 @@ namespace SkyDodgeLE {
         if (!evns || !*evns) return kEvent_Continue;
 
         auto& cfg = Config::Get().Mutable();
-        for (InputEvent* e = *evns; e; e = e->next) {
-            if (e->eventType != InputEvent::kEventType_Button) continue;
-            auto* btn = static_cast<ButtonEvent*>(e);
 
-            float value = 0.0f;
-            memcpy(&value, &btn->flags, sizeof(value));
-            const bool isPressed = (value != 0.0f);
-            const bool isDown    = isPressed && (btn->timer == 0.0f);
-            const bool isUp      = !isPressed && (btn->timer != 0.0f);
+        // While modal CapturePopup is armed, consume/block button events so KHA-OS doesn't react.
+        if (m_captureTarget != CaptureTarget::None) {
+            for (InputEvent* e = *evns; e; e = e->next) {
+                if (e->eventType != InputEvent::kEventType_Button) continue;
+                auto* btn = static_cast<ButtonEvent*>(e);
 
-            // Live input capture mode (Keyboard, Mouse, and Gamepad for all targets)
-            if (m_captureTarget != CaptureTarget::None && isDown) {
-                // Cooldown so the click/key that triggered the Action button is ignored.
-                if (GetTickCount() - m_captureArmTick < 200) {
-                    _MESSAGE("SkyDodgeLE: capture ignored input during 200ms arm cooldown (dev=%u code=%u).",
-                        static_cast<unsigned>(btn->deviceType), btn->keyMask);
-                    continue;
+                float value = 0.0f;
+                memcpy(&value, &btn->flags, sizeof(value));
+                const bool isPressed = (value != 0.0f);
+                const bool isDown    = isPressed && (btn->timer == 0.0f);
+                if (!isDown) continue;
+
+                // Ignore the click/key that triggered the Action button.
+                if (GetTickCount() - m_captureArmTick < 220) {
+                    return kEvent_Abort;
                 }
                 if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 1) {
                     m_captureTarget = CaptureTarget::None;
                     CapturePopup::Close();
                     _MESSAGE("SkyDodgeLE: key capture cancelled (Esc).");
-                    continue;
+                    return kEvent_Abort;
                 }
                 if (btn->deviceType == kDeviceType_Keyboard && btn->keyMask == 15) {
-                    _MESSAGE("SkyDodgeLE: capture ignored Tab (code=15) to avoid menu conflict.");
-                    continue;
+                    _MESSAGE("SkyDodgeLE: capture ignored Tab (code=15).");
+                    return kEvent_Abort;
                 }
 
                 const int dev = (btn->deviceType == kDeviceType_Mouse) ? 1 :
@@ -107,22 +108,35 @@ namespace SkyDodgeLE {
                     if (dev == 0) cfg.dodgeKeyKeyboard = btn->keyMask;
                     else if (dev == 1) cfg.dodgeKeyMouse = btn->keyMask;
                     else cfg.dodgeKeyGamepad = btn->keyMask;
-                    _MESSAGE("SkyDodgeLE: captured Dodge key (device=%d code=%u).", dev, btn->keyMask);
+                    _MESSAGE("SkyDodgeLE: captured Dodge Input (device=%d code=%u).", dev, btn->keyMask);
                 } else if (m_captureTarget == CaptureTarget::ToggleStyleKey) {
                     cfg.toggleStyleDevice = dev;
                     cfg.dodgeStyleToggleKey = btn->keyMask;
-                    _MESSAGE("SkyDodgeLE: captured Style Toggle key (device=%d code=%u).", dev, btn->keyMask);
+                    _MESSAGE("SkyDodgeLE: captured Dodge Style (device=%d code=%u).", dev, btn->keyMask);
                 } else if (m_captureTarget == CaptureTarget::SneakKey) {
                     cfg.sneakKey = static_cast<int>(btn->keyMask);
-                    _MESSAGE("SkyDodgeLE: captured Sneak Swap key (device=%d code=%u).", dev, btn->keyMask);
+                    _MESSAGE("SkyDodgeLE: captured Sneak Input (device=%d code=%u).", dev, btn->keyMask);
                 }
                 CapturePopup::ShowCaptured(dev, btn->keyMask);
                 m_captureTarget = CaptureTarget::None;
                 Config::Get().Save();
-                continue;
+                SkyDodgeLE_RefreshKeyLabels();
+                return kEvent_Abort;
             }
+            return kEvent_Abort;
+        }
 
-            if (IsAnyMenuOpen() || !cfg.modEnabled) continue;
+        if (IsAnyMenuOpen() || !cfg.modEnabled) return kEvent_Continue;
+
+        for (InputEvent* e = *evns; e; e = e->next) {
+            if (e->eventType != InputEvent::kEventType_Button) continue;
+            auto* btn = static_cast<ButtonEvent*>(e);
+
+            float value = 0.0f;
+            memcpy(&value, &btn->flags, sizeof(value));
+            const bool isPressed = (value != 0.0f);
+            const bool isDown    = isPressed && (btn->timer == 0.0f);
+            const bool isUp      = !isPressed && (btn->timer != 0.0f);
 
             if (btn->deviceType == kDeviceType_Keyboard) {
                 UpdateMovementBit(btn->keyMask, isPressed);
@@ -172,29 +186,19 @@ namespace SkyDodgeLE {
         return kEvent_Continue;
     }
 
-    void InputHandler::Update(float deltaSec) {
+    void InputHandler::UpdateTimers(float dt) {
+        if (m_sprintDown) m_sprintHoldTime += dt;
+        if (m_lastSprintTap < 100.0f) m_lastSprintTap += dt;
         if (m_dodgeQueued) {
-            m_bufferTimer -= deltaSec;
+            m_bufferTimer -= dt;
             if (m_bufferTimer <= 0.0f) m_dodgeQueued = false;
         }
-        if (m_sprintDown) m_sprintHoldTime += deltaSec;
-        m_lastSprintTap += deltaSec;
     }
 
-    bool InputHandler::ConsumeDodgeRequest() {
+    bool InputHandler::ConsumeQueuedDodge() {
         if (!m_dodgeQueued) return false;
         m_dodgeQueued = false;
-        m_bufferTimer = 0.0f;
         return true;
-    }
-
-    int InputHandler::GetDirection8(float& outX, float& outY) {
-        static const float kDirX[8] = { 0.0f,  0.707f, 1.0f,  0.707f,  0.0f, -0.707f, -1.0f, -0.707f };
-        static const float kDirY[8] = { 1.0f,  0.707f, 0.0f, -0.707f, -1.0f, -0.707f,  0.0f,  0.707f };
-        const int idx = std::clamp(m_lastDir8, 0, 7);
-        outX = kDirX[idx];
-        outY = kDirY[idx];
-        return idx;
     }
 
 }

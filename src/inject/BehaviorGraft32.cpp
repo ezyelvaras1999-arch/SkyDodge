@@ -1,6 +1,7 @@
 #include "BehaviorGraft32.h"
 
 #include <cstring>
+#include <vector>
 
 namespace SkyDodgeLE::Inject {
 
@@ -42,34 +43,69 @@ namespace SkyDodgeLE::Inject {
             return -1;
         }
 
-        std::int32_t AppendToStringArray(Packfile32& pf, std::uint32_t arrayFieldOff, const char* name) {
-            if (!name || !name[0]) return -1;
-            const std::int32_t existing = FindInStringArray(pf, arrayFieldOff, name);
-            if (existing >= 0) return existing;
-
-            const auto arr = pf.ArrayAt(arrayFieldOff);
+        std::int32_t AppendBatchToStringArray(
+            Packfile32& pf,
+            std::uint32_t arrayFieldOff,
+            const char* const* names,
+            std::size_t count,
+            std::int32_t& outAfter)
+        {
             const std::uint32_t step = pf.PtrSize();
             if (step != 4u) return -1; // LE 32-bit only
 
+            const auto arr = pf.ArrayAt(arrayFieldOff);
             const std::int32_t oldSize = (arr.size > 0) ? arr.size : 0;
-            const std::int32_t newSize = oldSize + 1;
-            const std::uint32_t strOff = pf.AppendString(name);
+
+            std::vector<const char*> missing;
+            missing.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (FindInStringArray(pf, arrayFieldOff, names[i]) < 0) {
+                    missing.push_back(names[i]);
+                }
+            }
+
+            if (missing.empty()) {
+                outAfter = oldSize;
+                return 0;
+            }
+
+            const std::int32_t newSize = oldSize + static_cast<std::int32_t>(missing.size());
+            std::vector<std::uint32_t> newStrOffs;
+            newStrOffs.reserve(missing.size());
+            for (const char* s : missing) {
+                newStrOffs.push_back(pf.AppendString(s));
+            }
+
             const std::uint32_t newArrOff = pf.AppendZeros(static_cast<std::uint32_t>(newSize) * step);
 
-            // Copy existing element pointers into the newly allocated array block.
+            // Copy existing element pointers into the new block.
             for (std::int32_t i = 0; i < oldSize; ++i) {
                 const auto srcSlot = arr.dataOffset + static_cast<std::uint32_t>(i) * step;
                 if (const auto dst = pf.PointerAt(srcSlot)) {
                     pf.SetPointer(newArrOff + static_cast<std::uint32_t>(i) * step, *dst, false);
                 }
             }
-            pf.SetPointer(newArrOff + static_cast<std::uint32_t>(oldSize) * step, strOff, false);
+            for (std::size_t i = 0; i < newStrOffs.size(); ++i) {
+                const auto slot = newArrOff + static_cast<std::uint32_t>(oldSize + static_cast<std::int32_t>(i)) * step;
+                pf.SetPointer(slot, newStrOffs[i], false);
+            }
 
             // Update hkArray header (LE 32-bit: ptr @ +0, size @ +4, cap @ +8).
             pf.SetPointer(arrayFieldOff, newArrOff, false);
             pf.WriteValue<std::int32_t>(arrayFieldOff + 4u, newSize);
             pf.WriteValue<std::int32_t>(arrayFieldOff + 8u, newSize);
-            return oldSize;
+            outAfter = newSize;
+            return static_cast<std::int32_t>(missing.size());
+        }
+
+        std::int32_t AppendToStringArray(Packfile32& pf, std::uint32_t arrayFieldOff, const char* name) {
+            if (!name || !name[0]) return -1;
+            const std::int32_t existing = FindInStringArray(pf, arrayFieldOff, name);
+            if (existing >= 0) return existing;
+            std::int32_t after = 0;
+            const char* one[1] = { name };
+            if (AppendBatchToStringArray(pf, arrayFieldOff, one, 1, after) < 0) return -1;
+            return after - 1;
         }
     }
 
@@ -116,6 +152,21 @@ namespace SkyDodgeLE::Inject {
         const HkxObject* sd = FindStringDataObj(pf);
         if (!sd) return -1;
         return AppendToStringArray(pf, sd->offset + kVariableNamesOffset, varName);
+    }
+
+    GraftResult GraftDodgeSymbols(Packfile32& pf) {
+        GraftResult res{};
+        if (pf.PtrSize() != 4u) return res;
+        const HkxObject* sd = FindStringDataObj(pf);
+        if (!sd) return res;
+
+        const std::uint32_t evField  = sd->offset + kEventNamesOffset;
+        const std::uint32_t varField = sd->offset + kVariableNamesOffset;
+
+        res.addedEvents = AppendBatchToStringArray(pf, evField, kDodgeEvents, 17, res.eventsAfter);
+        res.addedVars   = AppendBatchToStringArray(pf, varField, kDodgeVars, 6, res.varsAfter);
+        res.ok = (res.addedEvents >= 0 && res.addedVars >= 0);
+        return res;
     }
 
 }

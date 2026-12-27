@@ -2,11 +2,26 @@
 #include "Config.h"
 #include "DodgeController.h"
 #include "InputHandler.h"
+#include <cstdio>
+#include "CapturePopup.h"
 #include "KhaosIntegrator.h"
 
 using namespace KhaosUI;
 
 namespace {
+
+    char g_lblDodge[64]  = "Dodge Input    (_____)";
+    char g_lblToggle[64] = "Dodge Style    (_____)";
+    char g_lblSneak[64]  = "Sneak Input    (_____)";
+
+    void FormatSlot(char* out, size_t cap, const char* title, int dev, std::uint32_t code) {
+        if (code == 0) {
+            std::snprintf(out, cap, "%-14s (_____)", title);
+        } else {
+            const char* name = SkyDodgeLE::CapturePopup::FormatInputName(dev, code);
+            std::snprintf(out, cap, "%-14s (%s)", title, name);
+        }
+    }
     enum Id : unsigned {
         // General
         ModEnabled = 1, EventProfile, CombatStyle, DefaultStyle, LockDefault, DodgeSheathed,
@@ -198,12 +213,11 @@ namespace {
         { "BEHAVIOR & ACTIONS", g_genRight, Count(g_genRight), 1 }
     };
 
-    constexpr KhaosUI::Setting g_ctrlLeft[] = {
-        { CapDodgeKey,   "Capture Dodge key (KB/Mouse/Pad)", Action },
-        { CapToggleKey,  "Capture Style Toggle key",         Action },
-        { CapSneakKey,   "Capture Sneak key (Swap)",         Action },
-        { GamepadCompat, "Gamepad compatibility",            Check },
-        { SneakStyle,    "Sneak style",                      Choice, 0, 0, kSneakStyles, Count(kSneakStyles) }
+    KhaosUI::Setting g_ctrlLeft[] = {
+        { CapDodgeKey,   g_lblDodge,                         Action },
+        { CapToggleKey,  g_lblToggle,                        Action },
+        { CapSneakKey,   g_lblSneak,                         Action },
+        { GamepadCompat, "Gamepad compat (auto graph)",      Check }
     };
     constexpr KhaosUI::Setting g_ctrlRight[] = {
         { SprintTap,    "Sprint tap dodge",     Check },
@@ -211,7 +225,7 @@ namespace {
         { DoubleTap,    "Double-tap Sprint",    Check },
         { InputBuf,     "Input buffer (s)",     Slider, 0.05f, 0.50f }
     };
-    constexpr Group g_tabControls[] = {
+    const Group g_tabControls[] = {
         { "BINDINGS & SWAP", g_ctrlLeft, Count(g_ctrlLeft), 0 },
         { "SPRINT & BUFFER", g_ctrlRight, Count(g_ctrlRight), 1 }
     };
@@ -284,7 +298,7 @@ namespace {
         { "COMPATIBILITY", g_npcRight, Count(g_npcRight), 1 }
     };
 
-    constexpr Tab g_tabs[] = {
+    const Tab g_tabs[] = {
         { "General",       g_tabGeneral,  Count(g_tabGeneral) },
         { "Controls",      g_tabControls, Count(g_tabControls) },
         { "Dodge & Orbit", g_tabDodge,    Count(g_tabDodge) },
@@ -292,18 +306,29 @@ namespace {
         { "NPC & Compat",  g_tabNpc,      Count(g_tabNpc) }
     };
 
-    constexpr Page g_page = {
+    const Page g_page = {
         1, sizeof(Page),
-        "SCRIPT-FREE 8-WAY DODGE   /   TUDM + TK + DMCO",
-        "VERSION 0.10",
+        "SCRIPT-FREE 8-WAY DODGE   /   NEMESIS-FREE INJECT",
+        "VERSION 0.11",
         g_tabs, Count(g_tabs),
         Read, Write
     };
 }
 
+
+void SkyDodgeLE_RefreshKeyLabels() {
+    const auto& s = SkyDodgeLE::Config::Get().Data();
+    const std::uint32_t dCode = (s.dodgeDevice == 0) ? s.dodgeKeyKeyboard :
+                                (s.dodgeDevice == 1) ? s.dodgeKeyMouse : s.dodgeKeyGamepad;
+    FormatSlot(g_lblDodge,  sizeof(g_lblDodge),  "Dodge Input", s.dodgeDevice, dCode);
+    FormatSlot(g_lblToggle, sizeof(g_lblToggle), "Dodge Style", s.toggleStyleDevice, s.dodgeStyleToggleKey);
+    FormatSlot(g_lblSneak,  sizeof(g_lblSneak),  "Sneak Input", 0, (std::uint32_t)(s.sneakKey > 0 ? s.sneakKey : 0));
+}
+
 KHAOS_ABI bool __cdecl KHAOS_Query(KHAOS_PluginInfo* info) {
     if (!info || info->structSize < sizeof(*info) || info->apiVersion < KHAOS_API_VERSION_MIN)
         return false;
+    SkyDodgeLE_RefreshKeyLabels();
     *info = {
         KHAOS_API_VERSION, sizeof(*info), 0,
         "skydodgele", "SkyDodge LE", "Combat",

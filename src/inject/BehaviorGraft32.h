@@ -19,6 +19,15 @@ namespace SkyDodgeLE::Inject {
         std::int32_t totalDodgeVars = 6;    // SD_InDodge, SD_IsMagic, SD_DodgeType, SD_Dir8, SD_DodgeSpeed, ODAA_Pending
     };
 
+    // Result of batch-grafting all required SkyDodge events and variables into a Packfile32.
+    struct GraftResult {
+        bool ok = false;
+        std::int32_t addedEvents = 0;
+        std::int32_t addedVars = 0;
+        std::int32_t eventsAfter = 0;
+        std::int32_t varsAfter = 0;
+    };
+
     // Locates hkbBehaviorGraphStringData and inspects all event/variable names (LE 32-bit layout).
     DodgeGraphReport InspectDodgeReadiness(const Packfile32& pf);
 
@@ -29,11 +38,12 @@ namespace SkyDodgeLE::Inject {
     const char* const* GetRequiredDodgeVars(std::size_t& outCount);
 
     // Ensures a named event exists inside hkbBehaviorGraphStringData::eventNames (LE 32-bit).
-    // Returns the event index (existing or newly appended), or -1 on error.
     std::int32_t EnsureEventName(Packfile32& pf, const char* eventName);
 
     // Ensures a named variable exists inside hkbBehaviorGraphStringData::variableNames (LE 32-bit).
-    // Returns the variable index (existing or newly appended), or -1 on error.
     std::int32_t EnsureVariableName(Packfile32& pf, const char* varName);
+
+    // Batch-appends all missing SkyDodge events and variables (1 allocation per array).
+    GraftResult GraftDodgeSymbols(Packfile32& pf);
 
 }

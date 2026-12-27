@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <fstream>
+#include <string>
+#include <unordered_map>
 
 namespace SkyDodgeLE::Inject {
 
@@ -16,7 +18,9 @@ namespace SkyDodgeLE::Inject {
             "Data\\meshes\\actors\\character\\characters\\defaultfemale.hkx"
         };
 
-        void ProbeOne(const char* path) {
+        std::unordered_map<std::string, std::vector<std::uint8_t>> g_graftedCache;
+
+        void ProbeAndGraftOne(const char* path) {
             std::vector<std::uint8_t> bytes;
             if (!LoadLooseFile(path, bytes)) {
                 _MESSAGE("SkyDodgeLE [Inject]: '%s' not found as loose file (may be inside BSA).", path);
@@ -29,20 +33,46 @@ namespace SkyDodgeLE::Inject {
                     path, err.c_str(), static_cast<unsigned>(bytes.size()));
                 return;
             }
-            const auto rep = InspectDodgeReadiness(pf);
-            const auto out = pf.Write();
-            _MESSAGE("SkyDodgeLE [Inject]: '%s' OK (ptr=%uB objs=%u in=%uB out=%uB sameSize=%d stringData=%d events=%d dodgeEv=%d/%d vars=%d dodgeVar=%d/%d).",
+
+            const auto before = InspectDodgeReadiness(pf);
+            if (!before.hasStringData) {
+                const auto out = pf.Write();
+                _MESSAGE("SkyDodgeLE [Inject]: '%s' OK (ptr=%uB objs=%u in=%uB out=%uB sameSize=%d stringData=0).",
+                    path, pf.PtrSize(), static_cast<unsigned>(pf.Objects().size()),
+                    static_cast<unsigned>(bytes.size()), static_cast<unsigned>(out.size()),
+                    (out.size() == bytes.size()) ? 1 : 0);
+                return;
+            }
+
+            const auto gr = GraftDodgeSymbols(pf);
+            if (!gr.ok) {
+                _WARNING("SkyDodgeLE [Inject]: '%s' GraftDodgeSymbols FAILED.", path);
+                return;
+            }
+
+            std::vector<std::uint8_t> grafted = pf.Write();
+
+            // Roundtrip verification: re-parse the freshly grafted 32-bit HKX in memory.
+            Packfile32 verify;
+            std::string verr;
+            const bool reparseOk = verify.Parse(grafted, verr);
+            const auto after = reparseOk ? InspectDodgeReadiness(verify) : DodgeGraphReport{};
+
+            _MESSAGE("SkyDodgeLE [Inject]: '%s' GRAFT %s (+ev=%d +var=%d in=%uB out=%uB reparse=%d events=%d dodgeEv=%d/%d vars=%d dodgeVar=%d/%d).",
                 path,
-                pf.PtrSize(),
-                static_cast<unsigned>(pf.Objects().size()),
+                (reparseOk && after.foundDodgeEvents == after.totalDodgeEvents && after.foundDodgeVars == after.totalDodgeVars) ? "OK" : "PARTIAL",
+                gr.addedEvents, gr.addedVars,
                 static_cast<unsigned>(bytes.size()),
-                static_cast<unsigned>(out.size()),
-                (out.size() == bytes.size()) ? 1 : 0,
-                rep.hasStringData ? 1 : 0,
-                rep.existingEvents,
-                rep.foundDodgeEvents, rep.totalDodgeEvents,
-                rep.existingVars,
-                rep.foundDodgeVars, rep.totalDodgeVars);
+                static_cast<unsigned>(grafted.size()),
+                reparseOk ? 1 : 0,
+                after.existingEvents,
+                after.foundDodgeEvents, after.totalDodgeEvents,
+                after.existingVars,
+                after.foundDodgeVars, after.totalDodgeVars);
+
+            if (reparseOk) {
+                g_graftedCache[path] = std::move(grafted);
+            }
         }
     }
 
@@ -59,10 +89,13 @@ namespace SkyDodgeLE::Inject {
     }
 
     void ProbeInstalledBehaviors() {
-        _MESSAGE("SkyDodgeLE [Inject]: starting Packfile32 + BehaviorGraft32 probe on LE behavior files...");
+        g_graftedCache.clear();
+        _MESSAGE("SkyDodgeLE [Inject]: starting Packfile32 + BehaviorGraft32 in-memory graft...");
         for (const char* path : kBehaviorTargets) {
-            ProbeOne(path);
+            ProbeAndGraftOne(path);
         }
+        _MESSAGE("SkyDodgeLE [Inject]: cached %u grafted behavior packfile(s) in memory.",
+            static_cast<unsigned>(g_graftedCache.size()));
     }
 
 }

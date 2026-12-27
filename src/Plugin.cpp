@@ -130,7 +130,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 10;
+        info->version = 11;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -150,7 +150,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.10 loaded (KHA-OS Nordic 6.1, CapturePopup, Packfile32/BehaviorGraft32).");
+        _MESSAGE("SkyDodgeLE v0.11 loaded (KHA-OS Nordic 6.1, CapturePopup, Packfile32/BehaviorGraft32).");
         return true;
     }
 }
