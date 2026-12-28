@@ -38,15 +38,17 @@ namespace SkyDodgeLE::Pose {
             std::size_t size;
             std::unordered_map<std::uint32_t, std::uint32_t> fix;
             std::vector<std::pair<std::string, std::uint32_t>> objects;
+            bool is64 = false;
 
             PackReader32(const std::uint8_t* data, std::size_t sz) : b(data), size(sz) {
                 static constexpr std::uint8_t kMagic[8] = { 0x57, 0xE0, 0xE0, 0x57, 0x10, 0xC0, 0xC0, 0x10 };
                 if (size < 64 || std::memcmp(b, kMagic, 8) != 0) {
                     throw std::runtime_error("not a Havok packfile");
                 }
-                if (b[16] != 4) {
-                    throw std::runtime_error("not a 32-bit LE Havok packfile (ptrSize != 4)");
+                if (b[16] != 4 && b[16] != 8) {
+                    throw std::runtime_error("unsupported Havok packfile ptrSize");
                 }
+                is64 = (b[16] == 8);
                 const auto numSec = At<std::int32_t>(b, size, 20);
                 if (numSec < 1 || numSec > 16) {
                     throw std::runtime_error("invalid section count");
@@ -95,9 +97,9 @@ namespace SkyDodgeLE::Pose {
                 }
             }
 
-            // LE 32-bit hkArray: ptr @ +0, size @ +4, cap @ +8
+            // LE 32-bit hkArray: ptr @ +0, size @ +4; SE 64-bit hkArray: ptr @ +0, size @ +8
             std::pair<std::uint32_t, int> Array(std::uint32_t off) const {
-                const int n = At<std::int32_t>(b, size, std::size_t{ off } + 4);
+                const int n = At<std::int32_t>(b, size, std::size_t{ off } + (is64 ? 8u : 4u));
                 if (n < 0 || n > 50000000) throw std::runtime_error("invalid hkArray size");
                 const auto it = fix.find(off);
                 if (it == fix.end() && n > 0) throw std::runtime_error("missing hkArray pointer fixup");
@@ -193,9 +195,9 @@ namespace SkyDodgeLE::Pose {
 
         HkxAnimation32 DecodeUncompressedLE(const PackReader32& p, std::uint32_t o) {
             HkxAnimation32 out;
-            const auto [a, n] = p.Array(o + 0x28u);
-            const int tracks = At<std::int32_t>(p.b, p.size, std::size_t{ o } + 0x10u);
-            AllocAnim(out, At<float>(p.b, p.size, std::size_t{ o } + 0x0Cu), tracks > 0 ? n / tracks : 0, tracks);
+            const auto [a, n] = p.Array(o + (p.is64 ? 56u : 0x28u));
+            const int tracks = At<std::int32_t>(p.b, p.size, std::size_t{ o } + (p.is64 ? 24u : 0x10u));
+            AllocAnim(out, At<float>(p.b, p.size, std::size_t{ o } + (p.is64 ? 20u : 0x0Cu)), tracks > 0 ? n / tracks : 0, tracks);
             for (std::size_t i = 0; i < out.t.size(); ++i) {
                 const auto x = At<std::array<float, 12>>(p.b, p.size, a + 48 * i);
                 out.t[i] = { x[0], x[1], x[2] };
@@ -253,19 +255,19 @@ namespace SkyDodgeLE::Pose {
             //   numFrames @ 0x28, numBlocks @ 0x2C, maxFramesPerBlock @ 0x30, maskAndQuantizationSize @ 0x34
             //   blockOffsets @ 0x44, data @ 0x74
             const std::size_t O = o;
-            const float dur   = At<float>(p.b, p.size, O + 0x0Cu);
-            const int ntr     = At<std::int32_t>(p.b, p.size, O + 0x10u);
-            const int nfr     = At<std::int32_t>(p.b, p.size, O + 0x28u);
-            const int nbl     = At<std::int32_t>(p.b, p.size, O + 0x2Cu);
-            const int maxf    = At<std::int32_t>(p.b, p.size, O + 0x30u);
-            const int maskq   = At<std::int32_t>(p.b, p.size, O + 0x34u);
+            const float dur   = At<float>(p.b, p.size, O + (p.is64 ? 20u : 0x0Cu));
+            const int ntr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 24u : 0x10u));
+            const int nfr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 56u : 0x28u));
+            const int nbl     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 60u : 0x2Cu));
+            const int maxf    = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 64u : 0x30u));
+            const int maskq   = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 68u : 0x34u));
             AllocAnim(outAnim, dur, nfr, ntr);
             if (nbl < 1 || nbl > nfr + 1 || maxf < 2 || maxf > 4096 || maskq < 0) {
                 throw std::runtime_error("invalid spline block parameters");
             }
 
-            const auto [bo, bn] = p.Array(o + 0x44u);
-            const auto [da, dn] = p.Array(o + 0x74u);
+            const auto [bo, bn] = p.Array(o + (p.is64 ? 88u : 0x44u));
+            const auto [da, dn] = p.Array(o + (p.is64 ? 152u : 0x74u));
             if (bn < nbl || std::size_t{ da } + static_cast<std::size_t>(dn) > p.size) {
                 throw std::runtime_error("spline data out of bounds");
             }
