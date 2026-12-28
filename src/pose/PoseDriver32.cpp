@@ -164,6 +164,34 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
+        // Read-only probe hook for hkbBehaviorGraph::generate (only installed when ret==12 is confirmed).
+        using HkbGenFn32 = void (__thiscall *)(void*, void*, void*, void*);
+        static HkbGenFn32 g_origHkbGen = nullptr;
+        static int g_hkbGenLogs = 0;
+
+        bool SafeInspectOutput(void* outPtr, std::uint32_t outDwords[12]) {
+            __try {
+                const auto* u = reinterpret_cast<const std::uint32_t*>(outPtr);
+                for (int i = 0; i < 12; ++i) outDwords[i] = u[i];
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        void __fastcall HookHkbGenProbe(void* self, void*, void* ctx, void* activeChildren, void* output) {
+            if (g_origHkbGen) g_origHkbGen(self, ctx, activeChildren, output);
+            if (g_hkbGenLogs < 8 && output) {
+                ++g_hkbGenLogs;
+                std::uint32_t d[12]{};
+                if (SafeInspectOutput(output, d)) {
+                    POSE_LOG("SkyDodgeLE [Pose]: hkbGen#%d self=%p ctx=%p children=%p out=%p d[0..7]=%08X %08X %08X %08X %08X %08X %08X %08X",
+                        g_hkbGenLogs, self, ctx, activeChildren, output,
+                        d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
+                }
+            }
+        }
+
         bool SafeReadVtblEntry(std::uint32_t vtbl, int idx, std::uint32_t& outFn, std::uint8_t outProlog[8]) {
             __try {
                 const auto* vt = reinterpret_cast<const std::uint32_t*>(vtbl);
@@ -499,11 +527,34 @@ namespace SkyDodgeLE::Pose {
             std::uint8_t pb[8]{};
             const bool isCode = SafeReadVtblEntry(kHkbBehaviorGraphVtbl, i, fn, pb);
             if (isCode) {
-                const int retBytes = SafeScanRetImm16(fn, 1536);
+                const int retBytes = SafeScanRetImm16(fn, 12288);
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X ret=%d  %02X %02X %02X %02X %02X %02X %02X %02X",
                     i, fn, retBytes, pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]);
             } else {
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
+            }
+        }
+        // Conditional read-only probe hook on hkbBG[05] (0x00BC6090) if ret==12 (3 args: ctx, children, output).
+        {
+            std::uint32_t fn5 = 0;
+            std::uint8_t pb5[8]{};
+            if (SafeReadVtblEntry(kHkbBehaviorGraphVtbl, 5, fn5, pb5)) {
+                const int ret5 = SafeScanRetImm16(fn5, 12288);
+                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] check fn=0x%08X ret=%d", fn5, ret5);
+                if (fn5 == 0x00BC6090u && ret5 == 12) {
+                    const std::uint32_t slotAddr = kHkbBehaviorGraphVtbl + 5u * 4u;
+                    DWORD oldProt = 0;
+                    if (VirtualProtect(reinterpret_cast<void*>(slotAddr), sizeof(void*), PAGE_READWRITE, &oldProt)) {
+                        g_origHkbGen = *reinterpret_cast<HkbGenFn32*>(slotAddr);
+                        *reinterpret_cast<void**>(slotAddr) = reinterpret_cast<void*>(&HookHkbGenProbe);
+                        VirtualProtect(reinterpret_cast<void*>(slotAddr), sizeof(void*), oldProt, &oldProt);
+                        out.processPoseHooked = true;
+                        POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] probe hook INSTALLED (orig=0x%08X).",
+                            static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(g_origHkbGen)));
+                    }
+                } else {
+                    POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] probe hook SKIPPED (expected fn=0x00BC6090 ret=12).");
+                }
             }
         }
 #endif
