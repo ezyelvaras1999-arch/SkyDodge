@@ -142,6 +142,28 @@ namespace SkyDodgeLE::Pose {
             return count;
         }
 
+        // Scans up to maxBytes of a Win32 __thiscall function for ret imm16 (C2 xx 00) or ret (C3)
+        // to determine exact stack argument bytes without risking a mismatched hook.
+        int SafeScanRetImm16(std::uint32_t fn, int maxBytes = 1024) {
+            __try {
+                const auto* code = reinterpret_cast<const std::uint8_t*>(fn);
+                for (int i = 0; i + 3 <= maxBytes; ++i) {
+                    if (code[i] == 0xC2 && code[i + 2] == 0x00 && (code[i + 1] % 4 == 0) && code[i + 1] <= 0x20) {
+                        // Prefer ret followed by int3 padding (0xCC) or function boundary.
+                        if (i + 3 >= maxBytes || code[i + 3] == 0xCC || code[i + 3] == 0x90) {
+                            return static_cast<int>(code[i + 1]);
+                        }
+                    }
+                    if (code[i] == 0xC3 && i + 1 < maxBytes && code[i + 1] == 0xCC) {
+                        return 0;
+                    }
+                }
+                return -1;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return -2;
+            }
+        }
+
         bool SafeReadVtblEntry(std::uint32_t vtbl, int idx, std::uint32_t& outFn, std::uint8_t outProlog[8]) {
             __try {
                 const auto* vt = reinterpret_cast<const std::uint32_t*>(vtbl);
@@ -477,8 +499,9 @@ namespace SkyDodgeLE::Pose {
             std::uint8_t pb[8]{};
             const bool isCode = SafeReadVtblEntry(kHkbBehaviorGraphVtbl, i, fn, pb);
             if (isCode) {
-                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  %02X %02X %02X %02X %02X %02X %02X %02X",
-                    i, fn, pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]);
+                const int retBytes = SafeScanRetImm16(fn, 1536);
+                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X ret=%d  %02X %02X %02X %02X %02X %02X %02X %02X",
+                    i, fn, retBytes, pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]);
             } else {
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
             }
