@@ -75,6 +75,9 @@
     <ClCompile Include="inject\HkxPackfile32.cpp" />
     <ClCompile Include="inject\BehaviorGraft32.cpp" />
     <ClCompile Include="inject\BehaviorInject.cpp" />
+    <ClCompile Include="pose\HkxAnim32.cpp" />
+    <ClCompile Include="pose\ClipBank32.cpp" />
+    <ClCompile Include="pose\PoseDriver32.cpp" />
     <None Include="exports.def" />
   </ItemGroup>
   <ItemGroup>
@@ -94,6 +97,9 @@
     <ClInclude Include="inject\HkxPackfile32.h" />
     <ClInclude Include="inject\BehaviorGraft32.h" />
     <ClInclude Include="inject\BehaviorInject.h" />
+    <ClInclude Include="pose\HkxAnim32.h" />
+    <ClInclude Include="pose\ClipBank32.h" />
+    <ClInclude Include="pose\PoseDriver32.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

@@ -5,6 +5,7 @@
 #include "IFrameManager.h"
 #include "InputHandler.h"
 #include "inject/BehaviorInject.h"
+#include "pose/PoseDriver32.h"
 
 const _LookupREFRByHandle LookupREFRByHandle = (_LookupREFRByHandle)0x004A9180;
 
@@ -112,12 +113,15 @@ namespace {
             InstallPlayerAnimGraphHook();
             InstallHealthDamageHooks();
             SkyDodgeLE::Inject::ProbeInstalledBehaviors();
+            const std::size_t poseClips = SkyDodgeLE::Pose::PoseDriver32::Get().LoadClips();
+            SkyDodgeLE::Pose::PoseDriver32::Get().ProbeHookTargets();
             const bool ftOk = SkyDodgeLE::FrameTick::Install();
-            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, frameTick=%d, hdHook=%d).",
+            _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, frameTick=%d, hdHook=%d, poseClips=%u).",
                 SkyDodgeLE::Config::Get().Data().eventProfileName.c_str(),
                 SkyDodgeLE::Config::Get().Data().iFrameMode,
                 ftOk ? 1 : 0,
-                g_hdInstalled ? 1 : 0);
+                g_hdInstalled ? 1 : 0,
+                static_cast<unsigned>(poseClips));
         }
     }
 }
@@ -130,7 +134,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 16;
+        info->version = 17;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -150,7 +154,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.16 loaded (KHA-OS Nordic 6.1, CapturePopup, Packfile32/BehaviorGraft32).");
+        _MESSAGE("SkyDodgeLE v0.17 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
         return true;
     }
 }

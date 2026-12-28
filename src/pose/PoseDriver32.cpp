@@ -1,0 +1,341 @@
+#include "PoseDriver32.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <Windows.h>
+#endif
+
+#if defined(RUNTIME)
+#define POSE_LOG(fmt, ...) _MESSAGE(fmt, ##__VA_ARGS__)
+#else
+#include <cstdio>
+#define POSE_LOG(fmt, ...) std::printf(fmt "\n", ##__VA_ARGS__)
+#endif
+
+namespace SkyDodgeLE::Pose {
+
+    namespace {
+
+#if defined(_WIN32)
+        // Minimal 32-bit MSVC RTTI layout (TESV.exe is Win32 x86).
+        struct RttiTypeDescriptor32 {
+            std::uint32_t pVFTable;
+            std::uint32_t spare;
+            char          name[1];
+        };
+
+        struct RttiCompleteObjectLocator32 {
+            std::uint32_t signature;        // 0 for 32-bit MSVC
+            std::uint32_t offset;           // 0 for primary vtable
+            std::uint32_t cdOffset;
+            std::uint32_t pTypeDescriptor;  // VA in x86
+            std::uint32_t pClassDescriptor;
+        };
+
+        bool GetModuleSection(
+            std::uintptr_t       base,
+            const char*          secName,
+            std::uintptr_t&      outStart,
+            std::size_t&         outSize)
+        {
+            const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+            if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+            const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+            if (!nt || nt->Signature != IMAGE_NT_SIGNATURE) return false;
+
+            const auto* sec = IMAGE_FIRST_SECTION(nt);
+            for (WORD i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+                char nameBuf[9]{};
+                std::memcpy(nameBuf, sec->Name, 8);
+                if (std::strcmp(nameBuf, secName) == 0) {
+                    outStart = base + sec->VirtualAddress;
+                    outSize  = sec->Misc.VirtualSize;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        std::uint32_t FindPrimaryVTableByRtti(const char* mangledName) {
+            const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
+            if (!base || !mangledName) return 0;
+
+            const std::size_t nameLen = std::strlen(mangledName) + 1; // include '\0'
+
+            std::uintptr_t dataStart = 0, rdataStart = 0;
+            std::size_t    dataSize  = 0, rdataSize  = 0;
+            if (!GetModuleSection(base, ".data", dataStart, dataSize)) return 0;
+            if (!GetModuleSection(base, ".rdata", rdataStart, rdataSize)) return 0;
+
+            __try {
+                // Step 1: find TypeDescriptor whose name matches mangledName.
+                std::uint32_t typeDescVA = 0;
+                const auto* dataPtr = reinterpret_cast<const std::uint8_t*>(dataStart);
+                if (dataSize > nameLen + 8) {
+                    for (std::size_t i = 8; i + nameLen <= dataSize; ++i) {
+                        if (std::memcmp(dataPtr + i, mangledName, nameLen) == 0) {
+                            typeDescVA = static_cast<std::uint32_t>(dataStart + i - 8);
+                            break;
+                        }
+                    }
+                }
+                if (!typeDescVA) return 0;
+
+                // Step 2: find primary CompleteObjectLocator (signature=0, offset=0, pTypeDescriptor=typeDescVA).
+                std::uint32_t colVA = 0;
+                const auto* rdataU32 = reinterpret_cast<const std::uint32_t*>(rdataStart);
+                const std::size_t rdataCount = rdataSize / sizeof(std::uint32_t);
+                for (std::size_t i = 0; i + 5 <= rdataCount; ++i) {
+                    if (rdataU32[i] == 0 && rdataU32[i + 1] == 0 && rdataU32[i + 3] == typeDescVA) {
+                        colVA = static_cast<std::uint32_t>(rdataStart + i * sizeof(std::uint32_t));
+                        break;
+                    }
+                }
+                if (!colVA) return 0;
+
+                // Step 3: vtable starts immediately after the pointer to CompleteObjectLocator.
+                for (std::size_t i = 0; i + 2 <= rdataCount; ++i) {
+                    if (rdataU32[i] == colVA) {
+                        return static_cast<std::uint32_t>(rdataStart + (i + 1) * sizeof(std::uint32_t));
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return 0;
+            }
+            return 0;
+        }
+#endif
+
+    } // namespace
+
+    PoseDriver32& PoseDriver32::Get() {
+        static PoseDriver32 instance;
+        return instance;
+    }
+
+    std::size_t PoseDriver32::LoadClips(const char* dirPath) {
+        std::size_t failed = 0;
+        std::string log;
+        const std::size_t loaded = m_bank.LoadDirectory(dirPath, &failed, &log);
+        POSE_LOG("SkyDodgeLE [Pose]: LoadClips '%s' -> loaded=%u failed=%u",
+            dirPath ? dirPath : "(null)",
+            static_cast<unsigned>(loaded),
+            static_cast<unsigned>(failed));
+        if (!log.empty()) {
+            POSE_LOG("SkyDodgeLE [Pose]: %s", log.c_str());
+        }
+        return loaded;
+    }
+
+    bool PoseDriver32::StartDodge(std::uint32_t formID, const PosePlayParams32& params) {
+        if (formID == 0) return false;
+        const ClipData32* clip = m_bank.FindDodgeClip(params.isRoll, params.dir8);
+        if (!clip || clip->numFrames == 0 || clip->duration <= 1e-4f) {
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(m_lock);
+        PoseSlot32 slot;
+        slot.formID        = formID;
+        slot.clip          = clip;
+        slot.params        = params;
+        slot.params.speedScale      = std::max(0.1f, params.speedScale);
+        slot.params.blendInSec      = std::max(0.0f, params.blendInSec);
+        slot.params.blendOutSec     = std::max(0.0f, params.blendOutSec);
+        slot.active        = true;
+        slot.fadingOut     = false;
+        slot.timeSec       = 0.0f;
+        slot.motionTimeSec = 0.0f;
+        slot.blendTimeSec  = 0.0f;
+        slot.fadeOutTimeSec = 0.0f;
+        slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
+        m_slots[formID] = slot;
+        return true;
+    }
+
+    void PoseDriver32::StopDodge(std::uint32_t formID, float fadeOutSec) {
+        std::lock_guard<std::mutex> lock(m_lock);
+        auto it = m_slots.find(formID);
+        if (it == m_slots.end() || !it->second.active) return;
+        it->second.fadingOut = true;
+        it->second.fadeOutTimeSec = 0.0f;
+        it->second.params.blendOutSec = std::max(0.0f, fadeOutSec);
+        if (it->second.params.blendOutSec <= 1e-4f) {
+            it->second.active = false;
+            it->second.currentWeight = 0.0f;
+        }
+    }
+
+    void PoseDriver32::ClearActor(std::uint32_t formID) {
+        std::lock_guard<std::mutex> lock(m_lock);
+        m_slots.erase(formID);
+    }
+
+    void PoseDriver32::ClearAll() {
+        std::lock_guard<std::mutex> lock(m_lock);
+        m_slots.clear();
+    }
+
+    bool PoseDriver32::IsActorPlaying(std::uint32_t formID) const {
+        std::lock_guard<std::mutex> lock(m_lock);
+        const auto it = m_slots.find(formID);
+        return it != m_slots.end() && it->second.active;
+    }
+
+    bool PoseDriver32::GetSlotStatus(
+        std::uint32_t formID,
+        float&        outTime,
+        float&        outDuration,
+        float&        outWeight,
+        bool&         outFadingOut) const
+    {
+        std::lock_guard<std::mutex> lock(m_lock);
+        const auto it = m_slots.find(formID);
+        if (it == m_slots.end() || !it->second.active || !it->second.clip) return false;
+        outTime      = it->second.timeSec;
+        outDuration  = it->second.clip->duration;
+        outWeight    = it->second.currentWeight;
+        outFadingOut = it->second.fadingOut;
+        return true;
+    }
+
+    float PoseDriver32::ComputeWeight(const PoseSlot32& slot) {
+        float wIn = 1.0f;
+        if (slot.params.blendInSec > 1e-4f) {
+            wIn = std::clamp(slot.blendTimeSec / slot.params.blendInSec, 0.0f, 1.0f);
+        }
+        float wOut = 1.0f;
+        if (slot.fadingOut) {
+            if (slot.params.blendOutSec > 1e-4f) {
+                wOut = 1.0f - std::clamp(slot.fadeOutTimeSec / slot.params.blendOutSec, 0.0f, 1.0f);
+            } else {
+                wOut = 0.0f;
+            }
+        }
+        return std::clamp(wIn * wOut, 0.0f, 1.0f);
+    }
+
+    bool PoseDriver32::ApplyToPoseBuffer(
+        std::uint32_t       formID,
+        BoneTransform32*    poseBuf,
+        std::size_t         numBones,
+        float               dtSec,
+        const std::uint8_t* boneSkipMask)
+    {
+        if (!poseBuf || numBones == 0) return false;
+
+        std::lock_guard<std::mutex> lock(m_lock);
+        auto it = m_slots.find(formID);
+        if (it == m_slots.end() || !it->second.active || !it->second.clip) return false;
+
+        PoseSlot32& slot = it->second;
+        const float safeDt = std::max(0.0f, dtSec);
+        slot.blendTimeSec += safeDt;
+
+        if (!slot.fadingOut) {
+            slot.timeSec += safeDt * slot.params.speedScale;
+            if (slot.timeSec >= slot.clip->duration) {
+                slot.timeSec = slot.clip->duration;
+                slot.fadingOut = true;
+                slot.fadeOutTimeSec = 0.0f;
+            }
+        } else {
+            slot.fadeOutTimeSec += safeDt;
+        }
+
+        slot.currentWeight = ComputeWeight(slot);
+        if (slot.fadingOut && slot.currentWeight <= 1e-4f) {
+            slot.active = false;
+            return false;
+        }
+
+        ClipBank32::SampleLocalPose(
+            *slot.clip,
+            slot.timeSec,
+            poseBuf,
+            numBones,
+            boneSkipMask,
+            slot.currentWeight);
+        return true;
+    }
+
+    bool PoseDriver32::ConsumeRootDelta(
+        std::uint32_t formID,
+        float         outDisp[3],
+        float         outRot[4])
+    {
+        outDisp[0] = outDisp[1] = outDisp[2] = 0.0f;
+        outRot[0]  = outRot[1]  = outRot[2]  = 0.0f;
+        outRot[3]  = 1.0f;
+
+        std::lock_guard<std::mutex> lock(m_lock);
+        auto it = m_slots.find(formID);
+        if (it == m_slots.end() || !it->second.active || !it->second.clip) return false;
+
+        PoseSlot32& slot = it->second;
+        if (slot.timeSec <= slot.motionTimeSec) return false;
+
+        const BoneTransform32 delta = ClipBank32::SampleRootDelta(
+            *slot.clip,
+            slot.motionTimeSec,
+            slot.timeSec);
+        slot.motionTimeSec = slot.timeSec;
+
+        const float s = slot.params.rootMotionScale * slot.currentWeight;
+        outDisp[0] = delta.pos[0] * s;
+        outDisp[1] = delta.pos[1] * s;
+        outDisp[2] = delta.pos[2] * s;
+        std::memcpy(outRot, delta.rot, sizeof(delta.rot));
+        return true;
+    }
+
+    HookTargets32 PoseDriver32::ProbeHookTargets() {
+        HookTargets32 out{};
+        out.probed = true;
+
+#if defined(_WIN32)
+        out.bshkbAnimGraphVtbl  = FindPrimaryVTableByRtti(".?AVBShkbAnimationGraph@@");
+        out.bhkCharProxyVtbl    = FindPrimaryVTableByRtti(".?AVbhkCharProxyController@@");
+        out.bhkCharRigidBodyVtbl = FindPrimaryVTableByRtti(".?AVbhkCharRigidBodyController@@");
+        out.charVtbl            = FindPrimaryVTableByRtti(".?AVCharacter@@");
+        out.playerCharVtbl      = FindPrimaryVTableByRtti(".?AVPlayerCharacter@@");
+
+        POSE_LOG("SkyDodgeLE [Pose]: RTTI probe BShkbAnimationGraph=0x%08X bhkCharProxy=0x%08X bhkCharRigidBody=0x%08X Character=0x%08X Player=0x%08X",
+            out.bshkbAnimGraphVtbl,
+            out.bhkCharProxyVtbl,
+            out.bhkCharRigidBodyVtbl,
+            out.charVtbl,
+            out.playerCharVtbl);
+
+        __try {
+            if (out.bhkCharProxyVtbl) {
+                const auto* vt = reinterpret_cast<const std::uint32_t*>(out.bhkCharProxyVtbl);
+                POSE_LOG("SkyDodgeLE [Pose]: bhkCharProxy vtbl[0..8]=%08X %08X %08X %08X %08X %08X %08X %08X",
+                    vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], vt[6], vt[7]);
+            }
+            if (out.bhkCharRigidBodyVtbl) {
+                const auto* vt = reinterpret_cast<const std::uint32_t*>(out.bhkCharRigidBodyVtbl);
+                POSE_LOG("SkyDodgeLE [Pose]: bhkCharRigidBody vtbl[0..8]=%08X %08X %08X %08X %08X %08X %08X %08X",
+                    vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], vt[6], vt[7]);
+            }
+            if (out.bshkbAnimGraphVtbl) {
+                const auto* vt = reinterpret_cast<const std::uint32_t*>(out.bshkbAnimGraphVtbl);
+                POSE_LOG("SkyDodgeLE [Pose]: BShkbAnimationGraph vtbl[0..5]=%08X %08X %08X %08X %08X",
+                    vt[0], vt[1], vt[2], vt[3], vt[4]);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            POSE_LOG("SkyDodgeLE [Pose]: RTTI probe encountered read fault while sampling vtables.");
+        }
+#endif
+
+        m_targets = out;
+        return out;
+    }
+
+} // namespace SkyDodgeLE::Pose
