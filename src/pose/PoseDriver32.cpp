@@ -68,45 +68,49 @@ namespace SkyDodgeLE::Pose {
             std::uint32_t vtbl;
         };
 
-        std::string ToLowerRaw(const char* s) {
-            std::string out;
-            if (!s) return out;
-            for (; *s; ++s) {
-                const char ch = *s;
-                out.push_back((ch >= 'A' && ch <= 'Z') ? static_cast<char>(ch - 'A' + 'a') : ch);
+        struct RawRttiHit32 {
+            char          name[161];
+            std::uint32_t offset;
+            std::uint32_t vtbl;
+        };
+
+        // Pure POD helper (no C++ objects with destructors -> MSVC C2712-safe with __try).
+        bool ContainsLowerAsciiRaw(const char* haystack, const char* needleLower) {
+            if (!haystack || !needleLower || !*needleLower) return false;
+            for (const char* h = haystack; *h; ++h) {
+                const char* p = h;
+                const char* q = needleLower;
+                while (*p && *q) {
+                    const char ch = (*p >= 'A' && *p <= 'Z') ? static_cast<char>(*p - 'A' + 'a') : *p;
+                    if (ch != *q) break;
+                    ++p;
+                    ++q;
+                }
+                if (!*q) return true;
             }
-            return out;
+            return false;
         }
 
-        // Scans .data/.rdata for any MSVC 32-bit TypeDescriptor containing `substr` (case-insensitive)
-        // and collects every CompleteObjectLocator (any `offset`, not just offset==0).
-        void FindVTablesByRttiSubstring(
-            const char*             substr,
-            std::vector<RttiHit32>& outHits,
-            std::size_t             maxHits = 12)
+        std::size_t RawScanRttiSubstring(
+            std::uintptr_t dataStart,
+            std::size_t    dataSize,
+            std::uintptr_t rdataStart,
+            std::size_t    rdataSize,
+            const char*    needleLower,
+            RawRttiHit32*  outHits,
+            std::size_t    maxHits)
         {
-            const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
-            if (!base || !substr || !*substr) return;
-
-            std::uintptr_t dataStart = 0, rdataStart = 0;
-            std::size_t    dataSize  = 0, rdataSize  = 0;
-            if (!GetModuleSection(base, ".data", dataStart, dataSize)) return;
-            if (!GetModuleSection(base, ".rdata", rdataStart, rdataSize)) return;
-
-            const std::string needle = ToLowerRaw(substr);
-
+            std::size_t count = 0;
             __try {
                 const auto* dataPtr = reinterpret_cast<const char*>(dataStart);
                 const auto* rdataU32 = reinterpret_cast<const std::uint32_t*>(rdataStart);
                 const std::size_t rdataCount = rdataSize / sizeof(std::uint32_t);
 
-                // Look for ".?AV" / ".?AU" TypeDescriptor name prefixes in .data.
-                for (std::size_t i = 8; i + 8 < dataSize && outHits.size() < maxHits; ++i) {
+                for (std::size_t i = 8; i + 8 < dataSize && count < maxHits; ++i) {
                     if (dataPtr[i] != '.' || dataPtr[i + 1] != '?' || dataPtr[i + 2] != 'A') continue;
                     const char kind = dataPtr[i + 3];
                     if (kind != 'V' && kind != 'U') continue;
 
-                    // Bounded read of C-string name (max 160 chars).
                     char nameBuf[161]{};
                     std::size_t len = 0;
                     while (len < 160 && (i + len) < dataSize && dataPtr[i + len] != '\0') {
@@ -114,25 +118,60 @@ namespace SkyDodgeLE::Pose {
                         ++len;
                     }
                     if (len < 6 || (i + len) >= dataSize || dataPtr[i + len] != '\0') continue;
-                    if (ToLowerRaw(nameBuf).find(needle) == std::string::npos) continue;
+                    if (!ContainsLowerAsciiRaw(nameBuf, needleLower)) continue;
 
                     const std::uint32_t typeDescVA = static_cast<std::uint32_t>(dataStart + i - 8);
-                    // Scan .rdata for CompleteObjectLocator referencing typeDescVA (any offset).
-                    for (std::size_t j = 0; j + 5 <= rdataCount && outHits.size() < maxHits; ++j) {
+                    for (std::size_t j = 0; j + 5 <= rdataCount && count < maxHits; ++j) {
                         if (rdataU32[j] != 0 || rdataU32[j + 3] != typeDescVA) continue;
                         const std::uint32_t colOffset = rdataU32[j + 1];
                         const std::uint32_t colVA = static_cast<std::uint32_t>(rdataStart + j * sizeof(std::uint32_t));
                         for (std::size_t k = 0; k + 2 <= rdataCount; ++k) {
                             if (rdataU32[k] == colVA) {
-                                const std::uint32_t vtbl = static_cast<std::uint32_t>(rdataStart + (k + 1) * sizeof(std::uint32_t));
-                                outHits.push_back({ std::string(nameBuf), colOffset, vtbl });
+                                RawRttiHit32& dst = outHits[count++];
+                                std::memcpy(dst.name, nameBuf, sizeof(dst.name));
+                                dst.offset = colOffset;
+                                dst.vtbl   = static_cast<std::uint32_t>(rdataStart + (k + 1) * sizeof(std::uint32_t));
                                 break;
                             }
                         }
                     }
                 }
             } __except (EXCEPTION_EXECUTE_HANDLER) {
-                return;
+                return count;
+            }
+            return count;
+        }
+
+        // Pure POD helper (no C++ objects with destructors -> MSVC C2712-safe with __try).
+        bool SafeReadVtbl8(std::uint32_t vtbl, std::uint32_t out[8]) {
+            __try {
+                const auto* vt = reinterpret_cast<const std::uint32_t*>(vtbl);
+                for (int i = 0; i < 8; ++i) out[i] = vt[i];
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        void FindVTablesByRttiSubstring(
+            const char*             needleLower,
+            std::vector<RttiHit32>& outHits,
+            std::size_t             maxHits = 8)
+        {
+            const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(GetModuleHandleA(nullptr));
+            if (!base || !needleLower || !*needleLower || maxHits == 0) return;
+
+            std::uintptr_t dataStart = 0, rdataStart = 0;
+            std::size_t    dataSize  = 0, rdataSize  = 0;
+            if (!GetModuleSection(base, ".data", dataStart, dataSize)) return;
+            if (!GetModuleSection(base, ".rdata", rdataStart, rdataSize)) return;
+
+            RawRttiHit32 rawBuf[16]{};
+            const std::size_t cap = (maxHits < 16) ? maxHits : 16;
+            const std::size_t found = RawScanRttiSubstring(
+                dataStart, dataSize, rdataStart, rdataSize, needleLower, rawBuf, cap);
+            for (std::size_t i = 0; i < found; ++i) {
+                outHits.push_back({ std::string(rawBuf[i].name), rawBuf[i].offset, rawBuf[i].vtbl });
             }
         }
 
@@ -385,13 +424,13 @@ namespace SkyDodgeLE::Pose {
             out.playerCharVtbl);
 
         static const char* kPatterns[] = {
-            "BShkbAnimationGraph",
-            "hkbBehaviorGraph",
-            "hkbGeneratorOutput",
-            "bhkCharProxy",
-            "bhkCharRigidBody",
-            "bhkCharacterController",
-            "IAnimationGraphManagerHolder"
+            "bshkbanimationgraph",
+            "hkbbehaviorgraph",
+            "hkbgeneratoroutput",
+            "bhkcharproxy",
+            "bhkcharrigidbody",
+            "bhkcharactercontroller",
+            "ianimationgraphmanagerholder"
         };
         for (const char* pat : kPatterns) {
             std::vector<RttiHit32> hits;
@@ -401,12 +440,12 @@ namespace SkyDodgeLE::Pose {
                 continue;
             }
             for (const auto& h : hits) {
-                __try {
-                    const auto* vt = reinterpret_cast<const std::uint32_t*>(h.vtbl);
+                std::uint32_t vt[8]{};
+                if (SafeReadVtbl8(h.vtbl, vt)) {
                     POSE_LOG("SkyDodgeLE [Pose]: RTTI hit '%s' off=0x%X vtbl=0x%08X [0..7]=%08X %08X %08X %08X %08X %08X %08X %08X",
                         h.name.c_str(), h.offset, h.vtbl,
                         vt[0], vt[1], vt[2], vt[3], vt[4], vt[5], vt[6], vt[7]);
-                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                } else {
                     POSE_LOG("SkyDodgeLE [Pose]: RTTI hit '%s' off=0x%X vtbl=0x%08X (read fault)",
                         h.name.c_str(), h.offset, h.vtbl);
                 }
