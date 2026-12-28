@@ -142,6 +142,27 @@ namespace SkyDodgeLE::Pose {
             return count;
         }
 
+        // Dumps every ret imm16 / ret+int3 site found in a function body (pure POD, C2712-safe).
+        struct RetHit32 { int offset; int bytes; };
+        int SafeCollectRets(std::uint32_t fn, int maxBytes, RetHit32* outHits, int maxHits) {
+            int count = 0;
+            __try {
+                const auto* code = reinterpret_cast<const std::uint8_t*>(fn);
+                for (int i = 0; i + 3 <= maxBytes && count < maxHits; ++i) {
+                    if (code[i] == 0xC2 && code[i + 2] == 0x00 && (code[i + 1] % 4 == 0) && code[i + 1] <= 0x20) {
+                        if (code[i + 3] == 0xCC || code[i + 3] == 0x90) {
+                            outHits[count++] = { i, static_cast<int>(code[i + 1]) };
+                        }
+                    } else if (code[i] == 0xC3 && code[i + 1] == 0xCC) {
+                        outHits[count++] = { i, 0 };
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return count;
+            }
+            return count;
+        }
+
         // Scans up to maxBytes of a Win32 __thiscall function for ret imm16 (C2 xx 00) or ret (C3)
         // to determine exact stack argument bytes without risking a mismatched hook.
         int SafeScanRetImm16(std::uint32_t fn, int maxBytes = 1024) {
@@ -166,8 +187,8 @@ namespace SkyDodgeLE::Pose {
 
         // Read-only probe hook for hkbBehaviorGraph::generate (only installed when ret==12 is confirmed).
         using HkbGenFn32 = void (__thiscall *)(void*, void*, void*, void*);
-        static HkbGenFn32 g_origHkbGen = nullptr;
-        static int g_hkbGenLogs = 0;
+        [[maybe_unused]] static HkbGenFn32 g_origHkbGen = nullptr;
+        [[maybe_unused]] static int g_hkbGenLogs = 0;
 
         bool SafeInspectOutput(void* outPtr, std::uint32_t outDwords[12]) {
             __try {
@@ -179,7 +200,7 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
-        void __fastcall HookHkbGenProbe(void* self, void*, void* ctx, void* activeChildren, void* output) {
+        [[maybe_unused]] void __fastcall HookHkbGenProbe(void* self, void*, void* ctx, void* activeChildren, void* output) {
             if (g_origHkbGen) g_origHkbGen(self, ctx, activeChildren, output);
             if (g_hkbGenLogs < 8 && output) {
                 ++g_hkbGenLogs;
@@ -534,26 +555,21 @@ namespace SkyDodgeLE::Pose {
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
             }
         }
-        // Conditional read-only probe hook on hkbBG[05] (0x00BC6090) if ret==12 (3 args: ctx, children, output).
+        // Log all ret sites for key hkbBehaviorGraph methods (05, 06, 07, 09, 23, 25) to lock generate().
         {
-            std::uint32_t fn5 = 0;
-            std::uint8_t pb5[8]{};
-            if (SafeReadVtblEntry(kHkbBehaviorGraphVtbl, 5, fn5, pb5)) {
-                const int ret5 = SafeScanRetImm16(fn5, 12288);
-                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] check fn=0x%08X ret=%d", fn5, ret5);
-                if (fn5 == 0x00BC6090u && ret5 == 12) {
-                    const std::uint32_t slotAddr = kHkbBehaviorGraphVtbl + 5u * 4u;
-                    DWORD oldProt = 0;
-                    if (VirtualProtect(reinterpret_cast<void*>(slotAddr), sizeof(void*), PAGE_READWRITE, &oldProt)) {
-                        g_origHkbGen = *reinterpret_cast<HkbGenFn32*>(slotAddr);
-                        *reinterpret_cast<void**>(slotAddr) = reinterpret_cast<void*>(&HookHkbGenProbe);
-                        VirtualProtect(reinterpret_cast<void*>(slotAddr), sizeof(void*), oldProt, &oldProt);
-                        out.processPoseHooked = true;
-                        POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] probe hook INSTALLED (orig=0x%08X).",
-                            static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(g_origHkbGen)));
-                    }
-                } else {
-                    POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] probe hook SKIPPED (expected fn=0x00BC6090 ret=12).");
+            static const int kInspectSlots[] = { 5, 6, 7, 9, 23, 25 };
+            for (int s : kInspectSlots) {
+                std::uint32_t fn = 0;
+                std::uint8_t pb[8]{};
+                if (!SafeReadVtblEntry(kHkbBehaviorGraphVtbl, s, fn, pb)) continue;
+                RetHit32 hits[8]{};
+                const int n = SafeCollectRets(fn, 8192, hits, 8);
+                for (int i = 0; i < n; ++i) {
+                    POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d] 0x%08X retSite#%d off=+0x%X ret=%d",
+                        s, fn, i, hits[i].offset, hits[i].bytes);
+                }
+                if (n == 0) {
+                    POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d] 0x%08X retSite=NONE", s, fn);
                 }
             }
         }
