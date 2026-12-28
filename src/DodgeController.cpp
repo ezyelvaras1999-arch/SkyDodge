@@ -3,6 +3,7 @@
 #include "IFrameManager.h"
 #include "InputHandler.h"
 #include "NPCDodgeAI.h"
+#include "pose/PoseDriver32.h"
 
 namespace SkyDodgeLE {
 
@@ -57,14 +58,24 @@ namespace SkyDodgeLE {
         const auto& cfg = Config::Get().Data();
         const int clampedDir = std::clamp(dir8, 0, 7);
 
-        // Send animation event FIRST so we NEVER drain stamina when the graph rejects it!
+        // Route B: if PoseDriver32 clips are loaded, trigger directly (no behavior edits needed).
+        bool usedPoseDriver = false;
         const char* ev = (dodgeType == 1 && !cfg.profile.rollEvents[clampedDir].empty())
             ? cfg.profile.rollEvents[clampedDir].c_str()
             : ResolveEventForDirection(clampedDir);
-        const bool ok = BDIInterface::SendGraphEvent(actor, ev);
-        if (!ok) {
-            _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, mode=%d).", clampedDir, ev, cfg.iFrameMode);
-            return false;
+        if (SkyDodgeLE::Pose::PoseDriver32::Get().LoadedClipCount() > 0) {
+            SkyDodgeLE::Pose::PosePlayParams32 pp{};
+            pp.isRoll = (dodgeType == 1);
+            pp.dir8   = clampedDir;
+            usedPoseDriver = SkyDodgeLE::Pose::PoseDriver32::Get().StartDodge(actor->formID, pp);
+        }
+        if (!usedPoseDriver) {
+            // Fallback: send animation event FIRST so we NEVER drain stamina when the graph rejects it!
+            const bool ok = BDIInterface::SendGraphEvent(actor, ev);
+            if (!ok) {
+                _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, mode=%d).", clampedDir, ev, cfg.iFrameMode);
+                return false;
+            }
         }
 
         if (cfg.interruptSpellCast) {
@@ -91,7 +102,7 @@ namespace SkyDodgeLE {
         else if (dodgeType == 2) { iStart = cfg.dashIFrameStart; iDur = cfg.dashIFrameDuration; }
         IFrameManager::Get().Activate(actor, iStart, iDur);
 
-        _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' ACCEPTED (cost=%.1f mode=%d).", clampedDir, ev, cost, cfg.iFrameMode);
+        _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' ACCEPTED [%s] (cost=%.1f mode=%d).", clampedDir, ev, usedPoseDriver ? "PoseDriver32" : "Behavior", cost, cfg.iFrameMode);
 
         if (!isNPC) {
             m_playerState = (dodgeType == 1) ? DodgeState::Roll :
@@ -106,6 +117,7 @@ namespace SkyDodgeLE {
     void DodgeController::NotifyDodgeStop(Actor* actor) {
         if (!actor) return;
         IFrameManager::Get().Clear(actor);
+        SkyDodgeLE::Pose::PoseDriver32::Get().StopDodge(actor->formID);
 
         DodgeGraphVars vars;
         vars.inDodge = false;
@@ -126,6 +138,7 @@ namespace SkyDodgeLE {
 
     void DodgeController::ForceReset() {
         IFrameManager::Get().ClearAll();
+        SkyDodgeLE::Pose::PoseDriver32::Get().ClearAll();
         m_playerState = DodgeState::Idle;
         m_stateElapsed = 0.0f;
         m_chainCount = 0;

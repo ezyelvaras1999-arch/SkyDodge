@@ -142,6 +142,25 @@ namespace SkyDodgeLE::Pose {
             return count;
         }
 
+        bool SafeReadVtblEntry(std::uint32_t vtbl, int idx, std::uint32_t& outFn, std::uint8_t outProlog[8]) {
+            __try {
+                const auto* vt = reinterpret_cast<const std::uint32_t*>(vtbl);
+                const std::uint32_t fn = vt[idx];
+                outFn = fn;
+                if (fn >= 0x00400000u && fn < 0x01000000u) {
+                    const auto* code = reinterpret_cast<const std::uint8_t*>(fn);
+                    for (int i = 0; i < 8; ++i) outProlog[i] = code[i];
+                    return true;
+                }
+                for (int i = 0; i < 8; ++i) outProlog[i] = 0;
+                return false;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                outFn = 0;
+                for (int i = 0; i < 8; ++i) outProlog[i] = 0;
+                return false;
+            }
+        }
+
         // Pure POD helper (no C++ objects with destructors -> MSVC C2712-safe with __try).
         bool SafeReadVtbl8(std::uint32_t vtbl, std::uint32_t out[8]) {
             __try {
@@ -449,6 +468,19 @@ namespace SkyDodgeLE::Pose {
                     POSE_LOG("SkyDodgeLE [Pose]: RTTI hit '%s' off=0x%X vtbl=0x%08X (read fault)",
                         h.name.c_str(), h.offset, h.vtbl);
                 }
+            }
+        }
+        // Dump hkbBehaviorGraph (0x0112592C) vtbl[0..31] + 8-byte prologues to identify generate().
+        constexpr std::uint32_t kHkbBehaviorGraphVtbl = 0x0112592Cu;
+        for (int i = 0; i < 32; ++i) {
+            std::uint32_t fn = 0;
+            std::uint8_t pb[8]{};
+            const bool isCode = SafeReadVtblEntry(kHkbBehaviorGraphVtbl, i, fn, pb);
+            if (isCode) {
+                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  %02X %02X %02X %02X %02X %02X %02X %02X",
+                    i, fn, pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7]);
+            } else {
+                POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
             }
         }
 #endif
