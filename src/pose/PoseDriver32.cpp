@@ -185,15 +185,10 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
-        // Verified stack-clean pass-through probe hooks:
-        //   hkbBG[06] = 0x00BC6A60 (43 bytes, ret=16 -> 4 stack args)
-        //   hkbBG[09] = 0x00BC5EA0 (86 bytes, ret=8  -> 2 stack args)
-        using HkbSlot6Fn = void (__thiscall *)(void*, void*, void*, void*, void*);
-        using HkbSlot9Fn = void (__thiscall *)(void*, void*, void*);
-        static HkbSlot6Fn g_origSlot6 = nullptr;
-        static HkbSlot9Fn g_origSlot9 = nullptr;
-        static int g_slot6Logs = 0;
-        static int g_slot9Logs = 0;
+        // Verified stack-clean pass-through probe hook for hkbBG[25] (0x00BC4800, 54 bytes, ret=8).
+        using HkbSlot25Fn = void (__thiscall *)(void*, void*, void*);
+        static HkbSlot25Fn g_origSlot25 = nullptr;
+        static int g_slot25Logs = 0;
 
         bool SafeReadDwords8(void* ptr, std::uint32_t out[8]) {
             if (!ptr) return false;
@@ -206,35 +201,26 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
-        void __fastcall HookHkbSlot6(void* self, void*, void* a1, void* a2, void* a3, void* a4) {
-            if (g_origSlot6) g_origSlot6(self, a1, a2, a3, a4);
-            if (g_slot6Logs < 5) {
-                ++g_slot6Logs;
-                std::uint32_t d[8]{};
-                if (SafeReadDwords8(a4, d)) {
-                    POSE_LOG("SkyDodgeLE [Pose]: slot6#%d self=%p a1=%p a2=%p a3=%p a4=%p a4[0..7]=%08X %08X %08X %08X %08X %08X %08X %08X",
-                        g_slot6Logs, self, a1, a2, a3, a4,
-                        d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
-                } else {
-                    POSE_LOG("SkyDodgeLE [Pose]: slot6#%d self=%p a1=%p a2=%p a3=%p a4=%p",
-                        g_slot6Logs, self, a1, a2, a3, a4);
-                }
+        bool SafeReadBytesAt(std::uint32_t addr, std::uint8_t* out, int n) {
+            __try {
+                const auto* p = reinterpret_cast<const std::uint8_t*>(addr);
+                for (int i = 0; i < n; ++i) out[i] = p[i];
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
             }
         }
 
-        void __fastcall HookHkbSlot9(void* self, void*, void* a1, void* a2) {
-            if (g_origSlot9) g_origSlot9(self, a1, a2);
-            if (g_slot9Logs < 5) {
-                ++g_slot9Logs;
-                std::uint32_t d[8]{};
-                if (SafeReadDwords8(a2, d)) {
-                    POSE_LOG("SkyDodgeLE [Pose]: slot9#%d self=%p a1=%p a2=%p a2[0..7]=%08X %08X %08X %08X %08X %08X %08X %08X",
-                        g_slot9Logs, self, a1, a2,
-                        d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]);
-                } else {
-                    POSE_LOG("SkyDodgeLE [Pose]: slot9#%d self=%p a1=%p a2=%p",
-                        g_slot9Logs, self, a1, a2);
-                }
+        void __fastcall HookHkbSlot25(void* self, void*, void* a1, void* a2) {
+            if (g_origSlot25) g_origSlot25(self, a1, a2);
+            if (g_slot25Logs < 8) {
+                ++g_slot25Logs;
+                std::uint32_t d1[8]{}, d2[8]{};
+                const bool ok1 = SafeReadDwords8(a1, d1);
+                const bool ok2 = SafeReadDwords8(a2, d2);
+                POSE_LOG("SkyDodgeLE [Pose]: slot25#%d self=%p a1=%p(ok=%d) a2=%p(ok=%d) a2[0..3]=%08X %08X %08X %08X",
+                    g_slot25Logs, self, a1, ok1 ? 1 : 0, a2, ok2 ? 1 : 0,
+                    d2[0], d2[1], d2[2], d2[3]);
             }
         }
 
@@ -597,11 +583,19 @@ namespace SkyDodgeLE::Pose {
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
             }
         }
-        // Install verified stack-clean pass-through hooks on hkbBG[06] (ret=16) and hkbBG[09] (ret=8).
-        const bool ok6 = InstallVtblSlot(kHkbBehaviorGraphVtbl, 6, 0x00BC6A60u, reinterpret_cast<void*>(&HookHkbSlot6), reinterpret_cast<void**>(&g_origSlot6));
-        const bool ok9 = InstallVtblSlot(kHkbBehaviorGraphVtbl, 9, 0x00BC5EA0u, reinterpret_cast<void*>(&HookHkbSlot9), reinterpret_cast<void**>(&g_origSlot9));
-        out.processPoseHooked = ok6 || ok9;
-        POSE_LOG("SkyDodgeLE [Pose]: pass-through hooks slot6(ret=16)=%d slot9(ret=8)=%d", ok6 ? 1 : 0, ok9 ? 1 : 0);
+        // Hook hkbBG[25] (0x00BC4800, 54 bytes, ret=8) to verify if it is generate(ctx, output) or sibling.
+        const bool ok25 = InstallVtblSlot(kHkbBehaviorGraphVtbl, 25, 0x00BC4800u, reinterpret_cast<void*>(&HookHkbSlot25), reinterpret_cast<void**>(&g_origSlot25));
+        out.processPoseHooked = ok25;
+        POSE_LOG("SkyDodgeLE [Pose]: pass-through hook slot25(ret=8)=%d", ok25 ? 1 : 0);
+
+        // Dump the last 24 bytes of hkbBG[05] region near +0x678 and scan 0x00BC6090..0x00BC7000 for hkbGeneratorOutput::generate prologue.
+        std::uint8_t ep[24]{};
+        if (SafeReadBytesAt(0x00BC6090u + 0x664u, ep, 24)) {
+            POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] end bytes @+0x664: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
+                ep[0],ep[1],ep[2],ep[3],ep[4],ep[5],ep[6],ep[7],
+                ep[8],ep[9],ep[10],ep[11],ep[12],ep[13],ep[14],ep[15],
+                ep[16],ep[17],ep[18],ep[19],ep[20],ep[21],ep[22],ep[23]);
+        }
 #endif
 
         m_targets = out;
