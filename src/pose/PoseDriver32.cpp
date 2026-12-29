@@ -466,7 +466,7 @@ namespace SkyDodgeLE::Pose {
         // Optional TUDM / (DMC) pack folder (zero Nemesis):
         // drop roll_forward.hkx..roll_forwardleft.hkx (or sidestep_*.hkx) in Data\meshes\skydodge\tudm
         if (dirPath && std::strstr(dirPath, "simpledodge") != nullptr) {
-            // 1) Optional dedicated folder: Data\meshes\skydodge\tudm\
+            // 1) Optional dedicated folder: Data\meshes\skydodge\tudm
             std::size_t tFail = 0;
             std::string tLog;
             const std::size_t tLoaded = m_bank.LoadDirectory("Data\\meshes\\skydodge\\tudm", &tFail, &tLog);
@@ -478,7 +478,7 @@ namespace SkyDodgeLE::Pose {
             }
             loaded += tLoaded;
 
-            // 2) Zero-copy auto-detection directly from Data\meshes\actors\character\animations\
+            // 2) Zero-copy auto-detection directly from Data\meshes\actors\character\animations
             //    Works when TUDM / DMC is installed in MO2 with ESP disabled and WITHOUT Nemesis.
             static const char* kTudmStems[16] = {
                 "roll_forward", "roll_forwardright", "roll_right", "roll_backwardright",
