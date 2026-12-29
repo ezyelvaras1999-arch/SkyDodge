@@ -112,7 +112,8 @@ namespace {
             SkyDodgeLE::InputHandler::Get().Register();
             InstallPlayerAnimGraphHook();
             InstallHealthDamageHooks();
-            SkyDodgeLE::Inject::ProbeInstalledBehaviors();
+            // Disabled for Route B (PoseDriver32) & CTD isolation: do not rewrite 1hm_behavior/magicbehavior in memory.
+            _MESSAGE("SkyDodgeLE [Inject]: BehaviorGraft32 disabled (Route B pure PoseDriver32).");
             const std::size_t poseClips = SkyDodgeLE::Pose::PoseDriver32::Get().LoadClips();
             SkyDodgeLE::Pose::PoseDriver32::Get().ProbeHookTargets();
             const bool ftOk = SkyDodgeLE::FrameTick::Install();
@@ -134,7 +135,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 30;
+        info->version = 31;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -154,7 +155,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.30 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
+        _MESSAGE("SkyDodgeLE v0.31.1 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
         return true;
     }
 }

@@ -1,6 +1,7 @@
 #include "PoseDriver32.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -210,6 +211,7 @@ namespace SkyDodgeLE::Pose {
         static volatile long g_dodgeLogCount   = 0;
         static volatile long g_gctxLogCount    = 0;
         static volatile long g_dtLogCount      = 0;
+        static std::atomic<bool> g_playerPlaying{ false };
         static volatile long g_totalGenCalls   = 0;
         static volatile long g_trackProbeLogs  = 0;
         static volatile long g_poseApplyLogs   = 0;
@@ -259,13 +261,16 @@ namespace SkyDodgeLE::Pose {
             void*            tracksPtr;
             std::int32_t     capacity;
             std::int32_t     numTracks;
+            int              poseIdx;
             HkbTrackHeader32 h0;
+            HkbTrackHeader32 hPose;
             std::uint32_t    raw[12];
             bool             valid;
         };
 
         bool SafeProbeGeneratorOutput(void* genCtx, TrackProbe32& out) {
             std::memset(&out, 0, sizeof(out));
+            out.poseIdx = -1;
             if (!genCtx) return false;
             __try {
                 void* tracks = *reinterpret_cast<void**>(genCtx);
@@ -275,7 +280,24 @@ namespace SkyDodgeLE::Pose {
                 out.tracksPtr = tracks;
                 out.capacity  = static_cast<std::int32_t>(u[0]);
                 out.numTracks = static_cast<std::int32_t>(u[1]);
-                std::memcpy(&out.h0, reinterpret_cast<const std::uint8_t*>(tracks) + 0x10, sizeof(out.h0));
+                if (out.numTracks < 1 || out.numTracks > 128) return false;
+
+                const auto* hdrs = reinterpret_cast<const HkbTrackHeader32*>(
+                    reinterpret_cast<const std::uint8_t*>(tracks) + 0x10);
+                out.h0 = hdrs[0];
+
+                // Track 0 is TRACK_WORLD_FROM_MODEL (elem=48, nData=1).
+                // Scan remaining track headers for TRACK_POSE (elem=48, nData>=30).
+                const int maxScan = (out.numTracks < 32) ? out.numTracks : 32;
+                for (int i = 0; i < maxScan; ++i) {
+                    const HkbTrackHeader32& h = hdrs[i];
+                    if (h.m_elementSizeBytes == static_cast<std::int16_t>(sizeof(HkQsTransform32))
+                        && h.m_numData >= 30 && h.m_numData <= 256 && h.m_dataOffset > 0) {
+                        out.poseIdx = i;
+                        out.hPose = h;
+                        break;
+                    }
+                }
                 out.valid = true;
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -288,16 +310,17 @@ namespace SkyDodgeLE::Pose {
             outCount = 0;
             if (!tp.valid || !tp.tracksPtr) return false;
             if (tp.numTracks < 1 || tp.numTracks > 128) return false;
-            if (tp.h0.m_elementSizeBytes != static_cast<std::int16_t>(sizeof(HkQsTransform32))) return false;
-            if (tp.h0.m_numData < 10 || tp.h0.m_numData > 256) return false;
-            if (tp.h0.m_dataOffset <= 0) return false;
+            if (tp.poseIdx < 0) return false;
+            if (tp.hPose.m_elementSizeBytes != static_cast<std::int16_t>(sizeof(HkQsTransform32))) return false;
+            if (tp.hPose.m_numData < 30 || tp.hPose.m_numData > 256) return false;
+            if (tp.hPose.m_dataOffset <= 0) return false;
 
-            const std::size_t count = (static_cast<std::size_t>(tp.h0.m_numData) < maxBones)
-                                    ? static_cast<std::size_t>(tp.h0.m_numData)
+            const std::size_t count = (static_cast<std::size_t>(tp.hPose.m_numData) < maxBones)
+                                    ? static_cast<std::size_t>(tp.hPose.m_numData)
                                     : maxBones;
             __try {
                 const auto* base = reinterpret_cast<const std::uint8_t*>(tp.tracksPtr);
-                const auto* qt = reinterpret_cast<const HkQsTransform32*>(base + tp.h0.m_dataOffset);
+                const auto* qt = reinterpret_cast<const HkQsTransform32*>(base + tp.hPose.m_dataOffset);
                 // Verify bone 0 and bone 1 quaternions are unit-length finite floats before trusting pointer.
                 for (int check = 0; check < 2; ++check) {
                     const float qx = qt[check].rot[0], qy = qt[check].rot[1], qz = qt[check].rot[2], qw = qt[check].rot[3];
@@ -327,7 +350,7 @@ namespace SkyDodgeLE::Pose {
             if (!tp.valid || !tp.tracksPtr || count == 0) return false;
             __try {
                 auto* base = reinterpret_cast<std::uint8_t*>(tp.tracksPtr);
-                auto* qt = reinterpret_cast<HkQsTransform32*>(base + tp.h0.m_dataOffset);
+                auto* qt = reinterpret_cast<HkQsTransform32*>(base + tp.hPose.m_dataOffset);
                 for (std::size_t i = 0; i < count; ++i) {
                     qt[i].pos[0]   = inBuf[i].pos[0];
                     qt[i].pos[1]   = inBuf[i].pos[1];
@@ -417,19 +440,24 @@ namespace SkyDodgeLE::Pose {
                 g_origHkbGenerate(self, context, genCtx, flag, deltaTime, output);
             }
 
+            // Fast lock-free exit when player is not dodging (zero mutex contention on AILinearTaskThread).
+            if (!g_playerPlaying.load(std::memory_order_relaxed)) {
+                return;
+            }
+
             const long total = InterlockedIncrement(&g_totalGenCalls);
 
-            // Live pose probe & write inside hkbBehaviorGraph::generate (confirmed 64,972 calls/session).
-            if (genCtx != nullptr && PoseDriver32::Get().IsActorPlaying(0x14u)) {
+            // Live pose probe & write inside hkbBehaviorGraph::generate (TRACK_POSE).
+            if (genCtx != nullptr) {
                 TrackProbe32 tp{};
                 const bool probed = SafeProbeGeneratorOutput(genCtx, tp);
                 if (probed && g_trackProbeLogs < 6) {
                     const long pi = InterlockedIncrement(&g_trackProbeLogs);
                     if (pi <= 6) {
-                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld ptr=%p cap=%d nTrk=%d h0(cap=%d nData=%d off=%d elem=%d on=%.2f fl=%02X)",
-                            pi, tp.tracksPtr, tp.capacity, tp.numTracks,
-                            tp.h0.m_capacity, tp.h0.m_numData, tp.h0.m_dataOffset,
-                            tp.h0.m_elementSizeBytes, tp.h0.m_onFraction, tp.h0.m_flags);
+                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld ptr=%p cap=%d nTrk=%d poseIdx=%d hPose(cap=%d nData=%d off=%d elem=%d on=%.2f fl=%02X)",
+                            pi, tp.tracksPtr, tp.capacity, tp.numTracks, tp.poseIdx,
+                            tp.hPose.m_capacity, tp.hPose.m_numData, tp.hPose.m_dataOffset,
+                            tp.hPose.m_elementSizeBytes, tp.hPose.m_onFraction, tp.hPose.m_flags);
                         POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld raw[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
                             pi, tp.raw[0], tp.raw[1], tp.raw[2], tp.raw[3],
                             tp.raw[4], tp.raw[5], tp.raw[6], tp.raw[7]);
@@ -704,6 +732,7 @@ namespace SkyDodgeLE::Pose {
         slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
         m_slots[formID] = slot;
 #if defined(_WIN32)
+        if (formID == 0x14u) g_playerPlaying.store(true, std::memory_order_relaxed);
         POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d clip='%s' genCallsSoFar=%ld",
             formID, params.dir8, params.isRoll ? 1 : 0, clip->id.c_str(), g_totalGenCalls);
 #endif
@@ -720,17 +749,26 @@ namespace SkyDodgeLE::Pose {
         if (it->second.params.blendOutSec <= 1e-4f) {
             it->second.active = false;
             it->second.currentWeight = 0.0f;
+#if defined(_WIN32)
+            if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+#endif
         }
     }
 
     void PoseDriver32::ClearActor(std::uint32_t formID) {
         std::lock_guard<std::mutex> lock(m_lock);
         m_slots.erase(formID);
+#if defined(_WIN32)
+        if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+#endif
     }
 
     void PoseDriver32::ClearAll() {
         std::lock_guard<std::mutex> lock(m_lock);
         m_slots.clear();
+#if defined(_WIN32)
+        g_playerPlaying.store(false, std::memory_order_relaxed);
+#endif
     }
 
     bool PoseDriver32::IsActorPlaying(std::uint32_t formID) const {
@@ -803,6 +841,9 @@ namespace SkyDodgeLE::Pose {
         slot.currentWeight = ComputeWeight(slot);
         if (slot.fadingOut && slot.currentWeight <= 1e-4f) {
             slot.active = false;
+#if defined(_WIN32)
+            if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+#endif
             return false;
         }
 
