@@ -206,7 +206,11 @@ namespace SkyDodgeLE::Pose {
 
         static HkbGenerateFn g_origHkbGenerate = nullptr;
         static std::uint8_t* g_trampoline      = nullptr;
-        static volatile long g_genLogCount     = 0;
+        static volatile long g_outLogCount     = 0;
+        static volatile long g_dodgeLogCount   = 0;
+        static volatile long g_gctxLogCount    = 0;
+        static volatile long g_dtLogCount      = 0;
+        static volatile long g_totalGenCalls   = 0;
 
         bool SafeReadDwords(const void* ptr, std::uint32_t* out, int count) {
             if (!ptr || !out || count <= 0) return false;
@@ -279,22 +283,45 @@ namespace SkyDodgeLE::Pose {
                 g_origHkbGenerate(self, context, genCtx, flag, deltaTime, output);
             }
 
-            const long idx = InterlockedIncrement(&g_genLogCount);
-            if (idx <= 8) {
+            const long total = InterlockedIncrement(&g_totalGenCalls);
+            const char* tag = nullptr;
+            long tagIdx = 0;
+
+            if (output != nullptr && g_outLogCount < 4) {
+                tagIdx = InterlockedIncrement(&g_outLogCount);
+                if (tagIdx <= 4) tag = "out";
+            } else if (PoseDriver32::Get().IsActorPlaying(0x14u) && g_dodgeLogCount < 6) {
+                tagIdx = InterlockedIncrement(&g_dodgeLogCount);
+                if (tagIdx <= 6) tag = "dodge";
+            } else if (deltaTime > 0.0001f && g_dtLogCount < 4) {
+                tagIdx = InterlockedIncrement(&g_dtLogCount);
+                if (tagIdx <= 4) tag = "dt";
+            } else if (genCtx != nullptr && g_gctxLogCount < 2) {
+                tagIdx = InterlockedIncrement(&g_gctxLogCount);
+                if (tagIdx <= 2) tag = "gctx";
+            }
+
+            if (tag) {
+                std::uint32_t gD[12]{};
                 std::uint32_t outD[12]{};
                 std::uint32_t ctxD[8]{};
+                const bool okG   = SafeReadDwords(genCtx, gD, 12);
                 const bool okOut = SafeReadDwords(output, outD, 12);
                 const bool okCtx = SafeReadDwords(context, ctxD, 8);
-                POSE_LOG("SkyDodgeLE [Pose]: gen#%ld self=%p ctx=%p(ok=%d) genCtx=%p flag=%u dt=%.4f out=%p(ok=%d)",
-                    idx, self, context, okCtx ? 1 : 0, genCtx,
+                POSE_LOG("SkyDodgeLE [Pose]: gen[%s#%ld total=%ld] self=%p ctx=%p(ok=%d) genCtx=%p(ok=%d) flag=%u dt=%.4f out=%p(ok=%d)",
+                    tag, tagIdx, total, self, context, okCtx ? 1 : 0, genCtx, okG ? 1 : 0,
                     static_cast<unsigned>(flag & 0xFFu), deltaTime, output, okOut ? 1 : 0);
+                if (okG) {
+                    POSE_LOG("SkyDodgeLE [Pose]: gen[%s#%ld] gCtx[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
+                        tag, tagIdx, gD[0], gD[1], gD[2], gD[3], gD[4], gD[5], gD[6], gD[7]);
+                }
                 if (okOut) {
-                    POSE_LOG("SkyDodgeLE [Pose]: gen#%ld out[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
-                        idx, outD[0], outD[1], outD[2], outD[3], outD[4], outD[5], outD[6], outD[7]);
+                    POSE_LOG("SkyDodgeLE [Pose]: gen[%s#%ld] out[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
+                        tag, tagIdx, outD[0], outD[1], outD[2], outD[3], outD[4], outD[5], outD[6], outD[7]);
                 }
                 if (okCtx) {
-                    POSE_LOG("SkyDodgeLE [Pose]: gen#%ld ctx[0..5]=%08X %08X %08X %08X %08X %08X",
-                        idx, ctxD[0], ctxD[1], ctxD[2], ctxD[3], ctxD[4], ctxD[5]);
+                    POSE_LOG("SkyDodgeLE [Pose]: gen[%s#%ld] ctx[0..5]=%08X %08X %08X %08X %08X %08X",
+                        tag, tagIdx, ctxD[0], ctxD[1], ctxD[2], ctxD[3], ctxD[4], ctxD[5]);
                 }
             }
         }
