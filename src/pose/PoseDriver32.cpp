@@ -211,6 +211,140 @@ namespace SkyDodgeLE::Pose {
         static volatile long g_gctxLogCount    = 0;
         static volatile long g_dtLogCount      = 0;
         static volatile long g_totalGenCalls   = 0;
+        static volatile long g_trackProbeLogs  = 0;
+        static volatile long g_poseApplyLogs   = 0;
+        static LARGE_INTEGER g_qpcFreq{};
+        static LARGE_INTEGER g_lastApplyQpc{};
+
+        // Havok 2010.2 (32-bit Win32) hkbGeneratorOutput layout confirmed in TESV.exe 1.9.32.0:
+        //   genCtx (+0x00) = m_tracks (Tracks*)
+        //   m_tracks (+0x00) = int32 m_capacity, (+0x04) = int32 m_numTracks
+        //   m_tracks (+0x10 + i*0x10) = TrackHeader[i] (16 bytes each)
+        struct HkbTrackHeader32 {
+            std::int16_t m_capacity;
+            std::int16_t m_numData;
+            std::int16_t m_dataOffset;
+            std::int16_t m_elementSizeBytes;
+            float        m_onFraction;
+            std::uint8_t m_flags;
+            std::uint8_t m_pad[3];
+        };
+        static_assert(sizeof(HkbTrackHeader32) == 16, "HkbTrackHeader32 must be 16 bytes");
+
+        struct HkQsTransform32 {
+            float pos[4];
+            float rot[4];
+            float scale[4];
+        };
+        static_assert(sizeof(HkQsTransform32) == 48, "HkQsTransform32 must be 48 bytes");
+
+        static float ComputeRealFrameDt() {
+            if (g_qpcFreq.QuadPart == 0) {
+                QueryPerformanceFrequency(&g_qpcFreq);
+                QueryPerformanceCounter(&g_lastApplyQpc);
+                return 1.0f / 60.0f;
+            }
+            LARGE_INTEGER now{};
+            QueryPerformanceCounter(&now);
+            const double sec = static_cast<double>(now.QuadPart - g_lastApplyQpc.QuadPart)
+                             / static_cast<double>(g_qpcFreq.QuadPart);
+            g_lastApplyQpc = now;
+            if (sec < 0.0005) return 0.0005f;
+            if (sec > 0.05)   return 0.05f;
+            return static_cast<float>(sec);
+        }
+
+        // Pure POD SEH reader for m_tracks + TrackHeader[0] (C2712-safe).
+        struct TrackProbe32 {
+            void*            tracksPtr;
+            std::int32_t     capacity;
+            std::int32_t     numTracks;
+            HkbTrackHeader32 h0;
+            std::uint32_t    raw[12];
+            bool             valid;
+        };
+
+        bool SafeProbeGeneratorOutput(void* genCtx, TrackProbe32& out) {
+            std::memset(&out, 0, sizeof(out));
+            if (!genCtx) return false;
+            __try {
+                void* tracks = *reinterpret_cast<void**>(genCtx);
+                if (!tracks) return false;
+                const auto* u = reinterpret_cast<const std::uint32_t*>(tracks);
+                for (int i = 0; i < 12; ++i) out.raw[i] = u[i];
+                out.tracksPtr = tracks;
+                out.capacity  = static_cast<std::int32_t>(u[0]);
+                out.numTracks = static_cast<std::int32_t>(u[1]);
+                std::memcpy(&out.h0, reinterpret_cast<const std::uint8_t*>(tracks) + 0x10, sizeof(out.h0));
+                out.valid = true;
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        // Pure POD pose read/write with quaternion sanity verification (C2712-safe).
+        bool SafeReadPoseFromTracks(const TrackProbe32& tp, BoneTransform32* outBuf, std::size_t maxBones, std::size_t& outCount) {
+            outCount = 0;
+            if (!tp.valid || !tp.tracksPtr) return false;
+            if (tp.numTracks < 1 || tp.numTracks > 128) return false;
+            if (tp.h0.m_elementSizeBytes != static_cast<std::int16_t>(sizeof(HkQsTransform32))) return false;
+            if (tp.h0.m_numData < 10 || tp.h0.m_numData > 256) return false;
+            if (tp.h0.m_dataOffset <= 0) return false;
+
+            const std::size_t count = (static_cast<std::size_t>(tp.h0.m_numData) < maxBones)
+                                    ? static_cast<std::size_t>(tp.h0.m_numData)
+                                    : maxBones;
+            __try {
+                const auto* base = reinterpret_cast<const std::uint8_t*>(tp.tracksPtr);
+                const auto* qt = reinterpret_cast<const HkQsTransform32*>(base + tp.h0.m_dataOffset);
+                // Verify bone 0 and bone 1 quaternions are unit-length finite floats before trusting pointer.
+                for (int check = 0; check < 2; ++check) {
+                    const float qx = qt[check].rot[0], qy = qt[check].rot[1], qz = qt[check].rot[2], qw = qt[check].rot[3];
+                    const float len2 = qx*qx + qy*qy + qz*qz + qw*qw;
+                    if (!(len2 > 0.5f && len2 < 1.5f)) return false;
+                }
+                for (std::size_t i = 0; i < count; ++i) {
+                    outBuf[i].pos[0]   = qt[i].pos[0];
+                    outBuf[i].pos[1]   = qt[i].pos[1];
+                    outBuf[i].pos[2]   = qt[i].pos[2];
+                    outBuf[i].rot[0]   = qt[i].rot[0];
+                    outBuf[i].rot[1]   = qt[i].rot[1];
+                    outBuf[i].rot[2]   = qt[i].rot[2];
+                    outBuf[i].rot[3]   = qt[i].rot[3];
+                    outBuf[i].scale[0] = qt[i].scale[0];
+                    outBuf[i].scale[1] = qt[i].scale[1];
+                    outBuf[i].scale[2] = qt[i].scale[2];
+                }
+                outCount = count;
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        bool SafeWritePoseToTracks(const TrackProbe32& tp, const BoneTransform32* inBuf, std::size_t count) {
+            if (!tp.valid || !tp.tracksPtr || count == 0) return false;
+            __try {
+                auto* base = reinterpret_cast<std::uint8_t*>(tp.tracksPtr);
+                auto* qt = reinterpret_cast<HkQsTransform32*>(base + tp.h0.m_dataOffset);
+                for (std::size_t i = 0; i < count; ++i) {
+                    qt[i].pos[0]   = inBuf[i].pos[0];
+                    qt[i].pos[1]   = inBuf[i].pos[1];
+                    qt[i].pos[2]   = inBuf[i].pos[2];
+                    qt[i].rot[0]   = inBuf[i].rot[0];
+                    qt[i].rot[1]   = inBuf[i].rot[1];
+                    qt[i].rot[2]   = inBuf[i].rot[2];
+                    qt[i].rot[3]   = inBuf[i].rot[3];
+                    qt[i].scale[0] = inBuf[i].scale[0];
+                    qt[i].scale[1] = inBuf[i].scale[1];
+                    qt[i].scale[2] = inBuf[i].scale[2];
+                }
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
 
         bool SafeReadDwords(const void* ptr, std::uint32_t* out, int count) {
             if (!ptr || !out || count <= 0) return false;
@@ -284,6 +418,43 @@ namespace SkyDodgeLE::Pose {
             }
 
             const long total = InterlockedIncrement(&g_totalGenCalls);
+
+            // Live pose probe & write inside hkbBehaviorGraph::generate (confirmed 64,972 calls/session).
+            if (genCtx != nullptr && PoseDriver32::Get().IsActorPlaying(0x14u)) {
+                TrackProbe32 tp{};
+                const bool probed = SafeProbeGeneratorOutput(genCtx, tp);
+                if (probed && g_trackProbeLogs < 6) {
+                    const long pi = InterlockedIncrement(&g_trackProbeLogs);
+                    if (pi <= 6) {
+                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld ptr=%p cap=%d nTrk=%d h0(cap=%d nData=%d off=%d elem=%d on=%.2f fl=%02X)",
+                            pi, tp.tracksPtr, tp.capacity, tp.numTracks,
+                            tp.h0.m_capacity, tp.h0.m_numData, tp.h0.m_dataOffset,
+                            tp.h0.m_elementSizeBytes, tp.h0.m_onFraction, tp.h0.m_flags);
+                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld raw[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
+                            pi, tp.raw[0], tp.raw[1], tp.raw[2], tp.raw[3],
+                            tp.raw[4], tp.raw[5], tp.raw[6], tp.raw[7]);
+                    }
+                }
+                if (probed) {
+                    BoneTransform32 localPose[256]{};
+                    std::size_t nBones = 0;
+                    if (SafeReadPoseFromTracks(tp, localPose, 256, nBones)) {
+                        std::uint8_t skipMask[256]{};
+                        skipMask[0] = 1; // keep NPC Root safe while testing pose write
+                        const float stepDt = ComputeRealFrameDt();
+                        if (PoseDriver32::Get().ApplyToPoseBuffer(0x14u, localPose, nBones, stepDt, skipMask)) {
+                            const bool wrote = SafeWritePoseToTracks(tp, localPose, nBones);
+                            if (g_poseApplyLogs < 8) {
+                                const long ai = InterlockedIncrement(&g_poseApplyLogs);
+                                if (ai <= 8) {
+                                    POSE_LOG("SkyDodgeLE [Pose]: APPLY#%ld wrote=%d nBones=%u dt=%.4f self=%p",
+                                        ai, wrote ? 1 : 0, static_cast<unsigned>(nBones), stepDt, self);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             const char* tag = nullptr;
             long tagIdx = 0;
 
