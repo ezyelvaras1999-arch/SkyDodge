@@ -296,6 +296,9 @@ namespace SkyDodgeLE::Pose {
             } else if (deltaTime > 0.0001f && g_dtLogCount < 4) {
                 tagIdx = InterlockedIncrement(&g_dtLogCount);
                 if (tagIdx <= 4) tag = "dt";
+            } else if (total == 50 || total == 200 || total == 1000) {
+                tagIdx = total;
+                tag = "tick";
             } else if (genCtx != nullptr && g_gctxLogCount < 2) {
                 tagIdx = InterlockedIncrement(&g_gctxLogCount);
                 if (tagIdx <= 2) tag = "gctx";
@@ -452,13 +455,27 @@ namespace SkyDodgeLE::Pose {
     std::size_t PoseDriver32::LoadClips(const char* dirPath) {
         std::size_t failed = 0;
         std::string log;
-        const std::size_t loaded = m_bank.LoadDirectory(dirPath, &failed, &log);
+        std::size_t loaded = m_bank.LoadDirectory(dirPath, &failed, &log);
         POSE_LOG("SkyDodgeLE [Pose]: LoadClips '%s' -> loaded=%u failed=%u",
             dirPath ? dirPath : "(null)",
             static_cast<unsigned>(loaded),
             static_cast<unsigned>(failed));
         if (!log.empty()) {
             POSE_LOG("SkyDodgeLE [Pose]: %s", log.c_str());
+        }
+        // Optional TUDM / (DMC) pack folder (zero Nemesis):
+        // drop roll_forward.hkx..roll_forwardleft.hkx (or sidestep_*.hkx) in Data\meshes\skydodge\tudm
+        if (dirPath && std::strstr(dirPath, "simpledodge") != nullptr) {
+            std::size_t tFail = 0;
+            std::string tLog;
+            const std::size_t tLoaded = m_bank.LoadDirectory("Data\meshes\skydodge\tudm", &tFail, &tLog);
+            if (tLoaded > 0 || tFail > 0) {
+                POSE_LOG("SkyDodgeLE [Pose]: LoadClips 'Data\meshes\skydodge\tudm' -> loaded=%u failed=%u",
+                    static_cast<unsigned>(tLoaded),
+                    static_cast<unsigned>(tFail));
+                if (!tLog.empty()) POSE_LOG("SkyDodgeLE [Pose]: %s", tLog.c_str());
+            }
+            loaded += tLoaded;
         }
         return loaded;
     }
@@ -486,6 +503,10 @@ namespace SkyDodgeLE::Pose {
         slot.fadeOutTimeSec = 0.0f;
         slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
         m_slots[formID] = slot;
+#if defined(_WIN32)
+        POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d clip='%s' genCallsSoFar=%ld",
+            formID, params.dir8, params.isRoll ? 1 : 0, clip->name.c_str(), g_totalGenCalls);
+#endif
         return true;
     }
 

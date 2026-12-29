@@ -274,15 +274,54 @@ namespace SkyDodgeLE::Pose {
         return &m_clips[it->second];
     }
 
+    static const char* TudmClipName(bool isRoll, int dir8) {
+        const int d = ((dir8 % 8) + 8) % 8;
+        static const char* kTudmRoll[8] = {
+            "roll_forward",
+            "roll_forwardright",
+            "roll_right",
+            "roll_backwardright",
+            "roll_backward",
+            "roll_backwardleft",
+            "roll_left",
+            "roll_forwardleft"
+        };
+        static const char* kTudmStep[8] = {
+            "sidestep_forward",
+            "sidestep_forwardright",
+            "sidestep_right",
+            "sidestep_backwardright",
+            "sidestep_backward",
+            "sidestep_backwardleft",
+            "sidestep_left",
+            "sidestep_forwardleft"
+        };
+        return isRoll ? kTudmRoll[d] : kTudmStep[d];
+    }
+
     const ClipData32* ClipBank32::FindDodgeClip(bool isRoll, int dir8) const {
+        // 1) Freeflow / SimpleDodge naming (RollForward.. / StepDodgeForward..)
         if (const ClipData32* exact = FindClip(DodgeClipName(isRoll, dir8))) {
             return exact;
         }
-        // Fallback to forward clip of same style, then any other style forward.
-        if (const ClipData32* fwd = FindClip(DodgeClipName(isRoll, 0))) {
-            return fwd;
+        // 2) TUDM / (DMC) The Ultimate Dodge Mod Reanimated naming (roll_forward.. / sidestep_forward..)
+        if (const ClipData32* tudm = FindClip(TudmClipName(isRoll, dir8))) {
+            return tudm;
         }
-        return FindClip(DodgeClipName(!isRoll, 0));
+        // 3) If step clips are missing (e.g. DMC roll-only pack), allow same-direction roll clip.
+        if (!isRoll) {
+            if (const ClipData32* rollSameDir = FindClip(TudmClipName(true, dir8))) {
+                return rollSameDir;
+            }
+            if (const ClipData32* ffRollSameDir = FindClip(DodgeClipName(true, dir8))) {
+                return ffRollSameDir;
+            }
+        }
+        // 4) Fallback to forward clip of same style, then opposite style forward.
+        if (const ClipData32* fwd = FindClip(DodgeClipName(isRoll, 0))) return fwd;
+        if (const ClipData32* tfwd = FindClip(TudmClipName(isRoll, 0))) return tfwd;
+        if (const ClipData32* ofwd = FindClip(DodgeClipName(!isRoll, 0))) return ofwd;
+        return FindClip(TudmClipName(!isRoll, 0));
     }
 
     void ClipBank32::SampleLocalPose(
