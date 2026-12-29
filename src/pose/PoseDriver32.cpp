@@ -466,16 +466,45 @@ namespace SkyDodgeLE::Pose {
         // Optional TUDM / (DMC) pack folder (zero Nemesis):
         // drop roll_forward.hkx..roll_forwardleft.hkx (or sidestep_*.hkx) in Data\meshes\skydodge\tudm
         if (dirPath && std::strstr(dirPath, "simpledodge") != nullptr) {
+            // 1) Optional dedicated folder: Data\meshes\skydodge\tudm\
             std::size_t tFail = 0;
             std::string tLog;
-            const std::size_t tLoaded = m_bank.LoadDirectory("Data\meshes\skydodge\tudm", &tFail, &tLog);
+            const std::size_t tLoaded = m_bank.LoadDirectory("Data\\meshes\\skydodge\\tudm", &tFail, &tLog);
             if (tLoaded > 0 || tFail > 0) {
-                POSE_LOG("SkyDodgeLE [Pose]: LoadClips 'Data\meshes\skydodge\tudm' -> loaded=%u failed=%u",
+                POSE_LOG("SkyDodgeLE [Pose]: LoadClips 'Data\\meshes\\skydodge\\tudm' -> loaded=%u failed=%u",
                     static_cast<unsigned>(tLoaded),
                     static_cast<unsigned>(tFail));
                 if (!tLog.empty()) POSE_LOG("SkyDodgeLE [Pose]: %s", tLog.c_str());
             }
             loaded += tLoaded;
+
+            // 2) Zero-copy auto-detection directly from Data\meshes\actors\character\animations\
+            //    Works when TUDM / DMC is installed in MO2 with ESP disabled and WITHOUT Nemesis.
+            static const char* kTudmStems[16] = {
+                "roll_forward", "roll_forwardright", "roll_right", "roll_backwardright",
+                "roll_backward", "roll_backwardleft", "roll_left", "roll_forwardleft",
+                "sidestep_forward", "sidestep_forwardright", "sidestep_right", "sidestep_backwardright",
+                "sidestep_backward", "sidestep_backwardleft", "sidestep_left", "sidestep_forwardleft"
+            };
+            std::size_t vLoaded = 0;
+            std::size_t vFailed = 0;
+            for (const char* stem : kTudmStems) {
+                if (m_bank.FindClip(stem)) continue; // keep explicit skydodge\tudm override
+                const std::string full = std::string("Data\\meshes\\actors\\character\\animations\\") + stem + ".hkx";
+                std::string err;
+                if (m_bank.LoadClipFromHkx(stem, full.c_str(), err)) {
+                    ++vLoaded;
+                } else if (err.find("failed to read file") == std::string::npos) {
+                    ++vFailed;
+                    POSE_LOG("SkyDodgeLE [Pose]: TUDM FAIL '%s': %s", stem, err.c_str());
+                }
+            }
+            if (vLoaded > 0 || vFailed > 0) {
+                POSE_LOG("SkyDodgeLE [Pose]: AutoDetect TUDM/DMC 'Data\\meshes\\actors\\character\\animations' -> loaded=%u failed=%u",
+                    static_cast<unsigned>(vLoaded),
+                    static_cast<unsigned>(vFailed));
+            }
+            loaded += vLoaded;
         }
         return loaded;
     }
@@ -505,7 +534,7 @@ namespace SkyDodgeLE::Pose {
         m_slots[formID] = slot;
 #if defined(_WIN32)
         POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d clip='%s' genCallsSoFar=%ld",
-            formID, params.dir8, params.isRoll ? 1 : 0, clip->name.c_str(), g_totalGenCalls);
+            formID, params.dir8, params.isRoll ? 1 : 0, clip->id.c_str(), g_totalGenCalls);
 #endif
         return true;
     }

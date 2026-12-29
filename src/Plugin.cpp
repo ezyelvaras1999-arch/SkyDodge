@@ -154,7 +154,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.29 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
+        _MESSAGE("SkyDodgeLE v0.29.1 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
         return true;
     }
 }
