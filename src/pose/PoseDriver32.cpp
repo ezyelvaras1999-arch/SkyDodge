@@ -215,6 +215,7 @@ namespace SkyDodgeLE::Pose {
         static volatile long g_totalGenCalls   = 0;
         static volatile long g_trackProbeLogs  = 0;
         static volatile long g_poseApplyLogs   = 0;
+        static std::mutex    g_poseWriteLock;
         static LARGE_INTEGER g_qpcFreq{};
         static LARGE_INTEGER g_lastApplyQpc{};
 
@@ -240,7 +241,8 @@ namespace SkyDodgeLE::Pose {
         };
         static_assert(sizeof(HkQsTransform32) == 48, "HkQsTransform32 must be 48 bytes");
 
-        static float ComputeRealFrameDt() {
+        // Caller must hold g_poseWriteLock. Returns 0.0f if called again within < 2 ms (prevents fast-forwarding across NPC threads).
+        static float ComputeRealFrameDtLocked() {
             if (g_qpcFreq.QuadPart == 0) {
                 QueryPerformanceFrequency(&g_qpcFreq);
                 QueryPerformanceCounter(&g_lastApplyQpc);
@@ -250,9 +252,9 @@ namespace SkyDodgeLE::Pose {
             QueryPerformanceCounter(&now);
             const double sec = static_cast<double>(now.QuadPart - g_lastApplyQpc.QuadPart)
                              / static_cast<double>(g_qpcFreq.QuadPart);
+            if (sec < 0.002) return 0.0f;
             g_lastApplyQpc = now;
-            if (sec < 0.0005) return 0.0005f;
-            if (sec > 0.05)   return 0.05f;
+            if (sec > 0.05)  return 0.05f;
             return static_cast<float>(sec);
         }
 
@@ -448,35 +450,44 @@ namespace SkyDodgeLE::Pose {
             const long total = InterlockedIncrement(&g_totalGenCalls);
 
             // Live pose probe & write inside hkbBehaviorGraph::generate (TRACK_POSE).
+            // Serialized with try_to_lock so parallel AILinearTaskThreads can never race on g_lastApplyQpc or pose state.
             if (genCtx != nullptr) {
+                std::unique_lock<std::mutex> writeLk(g_poseWriteLock, std::try_to_lock);
+                if (!writeLk.owns_lock()) {
+                    return;
+                }
                 TrackProbe32 tp{};
                 const bool probed = SafeProbeGeneratorOutput(genCtx, tp);
                 if (probed && g_trackProbeLogs < 6) {
                     const long pi = InterlockedIncrement(&g_trackProbeLogs);
                     if (pi <= 6) {
-                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld ptr=%p cap=%d nTrk=%d poseIdx=%d hPose(cap=%d nData=%d off=%d elem=%d on=%.2f fl=%02X)",
+                        std::uint32_t hkbChar = 0;
+                        SafeReadDwords(context, &hkbChar, 1);
+                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld ptr=%p cap=%d nTrk=%d poseIdx=%d hPose(cap=%d nData=%d off=%d elem=%d on=%.2f fl=%02X) self=%p char=%08X",
                             pi, tp.tracksPtr, tp.capacity, tp.numTracks, tp.poseIdx,
                             tp.hPose.m_capacity, tp.hPose.m_numData, tp.hPose.m_dataOffset,
-                            tp.hPose.m_elementSizeBytes, tp.hPose.m_onFraction, tp.hPose.m_flags);
-                        POSE_LOG("SkyDodgeLE [Pose]: tracks#%ld raw[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
-                            pi, tp.raw[0], tp.raw[1], tp.raw[2], tp.raw[3],
-                            tp.raw[4], tp.raw[5], tp.raw[6], tp.raw[7]);
+                            tp.hPose.m_elementSizeBytes, tp.hPose.m_onFraction, tp.hPose.m_flags,
+                            self, hkbChar);
                     }
                 }
-                if (probed) {
-                    BoneTransform32 localPose[256]{};
-                    std::size_t nBones = 0;
-                    if (SafeReadPoseFromTracks(tp, localPose, 256, nBones)) {
-                        std::uint8_t skipMask[256]{};
-                        skipMask[0] = 1; // keep NPC Root safe while testing pose write
-                        const float stepDt = ComputeRealFrameDt();
-                        if (PoseDriver32::Get().ApplyToPoseBuffer(0x14u, localPose, nBones, stepDt, skipMask)) {
-                            const bool wrote = SafeWritePoseToTracks(tp, localPose, nBones);
-                            if (g_poseApplyLogs < 8) {
-                                const long ai = InterlockedIncrement(&g_poseApplyLogs);
-                                if (ai <= 8) {
-                                    POSE_LOG("SkyDodgeLE [Pose]: APPLY#%ld wrote=%d nBones=%u dt=%.4f self=%p",
-                                        ai, wrote ? 1 : 0, static_cast<unsigned>(nBones), stepDt, self);
+                if (probed && tp.poseIdx >= 0) {
+                    const float stepDt = ComputeRealFrameDtLocked();
+                    if (stepDt > 0.0f) {
+                        BoneTransform32 localPose[256]{};
+                        std::size_t nBones = 0;
+                        if (SafeReadPoseFromTracks(tp, localPose, 256, nBones)) {
+                            std::uint8_t skipMask[256]{};
+                            skipMask[0] = 1; // keep NPC Root safe until ConsumeRootDelta is wired
+                            if (PoseDriver32::Get().ApplyToPoseBuffer(0x14u, localPose, nBones, stepDt, skipMask)) {
+                                const bool wrote = SafeWritePoseToTracks(tp, localPose, nBones);
+                                if (g_poseApplyLogs < 8) {
+                                    const long ai = InterlockedIncrement(&g_poseApplyLogs);
+                                    if (ai <= 8) {
+                                        std::uint32_t hkbChar = 0;
+                                        SafeReadDwords(context, &hkbChar, 1);
+                                        POSE_LOG("SkyDodgeLE [Pose]: APPLY#%ld wrote=%d nBones=%u dt=%.4f self=%p char=%08X poseIdx=%d",
+                                            ai, wrote ? 1 : 0, static_cast<unsigned>(nBones), stepDt, self, hkbChar, tp.poseIdx);
+                                    }
                                 }
                             }
                         }
