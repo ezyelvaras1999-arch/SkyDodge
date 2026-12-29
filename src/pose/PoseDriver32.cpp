@@ -185,16 +185,34 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
-        // Verified stack-clean pass-through probe hook for hkbBG[25] (0x00BC4800, 54 bytes, ret=8).
-        using HkbSlot25Fn = void (__thiscall *)(void*, void*, void*);
-        static HkbSlot25Fn g_origSlot25 = nullptr;
-        static int g_slot25Logs = 0;
+        // Verified hkbBehaviorGraph::generate in TESV.exe 1.9.32.0 (from x32dbg):
+        //   00BC8340: 55             push ebp
+        //   00BC8341: 8B EC          mov  ebp, esp
+        //   00BC8343: 83 E4 F0       and  esp, FFFFFFF0
+        //   00BC8346: A1 74 86 BB 01 mov  eax, [01BB8674]
+        //   ...
+        //   00BC85B1: C2 14 00       ret  0x14  (5 x 4-byte stack args + ecx)
+        constexpr std::uint32_t kHkbBehaviorGraphGenerateVA = 0x00BC8340u;
+        constexpr std::size_t   kHkbGenStealLen = 6u; // 55 8B EC 83 E4 F0 (no rel operands)
 
-        bool SafeReadDwords8(void* ptr, std::uint32_t out[8]) {
-            if (!ptr) return false;
+        using HkbGenerateFn = void (__thiscall *)(
+            void*         self,      // ecx = hkbBehaviorGraph*
+            void*         context,   // [ebp+0x08]
+            void*         genCtx,    // [ebp+0x0C]
+            std::uint32_t flag,      // [ebp+0x10] (uint8_t promoted to stack slot)
+            float         deltaTime, // [ebp+0x14]
+            void*         output     // [ebp+0x18] = hkbGeneratorOutput*
+        );
+
+        static HkbGenerateFn g_origHkbGenerate = nullptr;
+        static std::uint8_t* g_trampoline      = nullptr;
+        static volatile long g_genLogCount     = 0;
+
+        bool SafeReadDwords(const void* ptr, std::uint32_t* out, int count) {
+            if (!ptr || !out || count <= 0) return false;
             __try {
                 const auto* u = reinterpret_cast<const std::uint32_t*>(ptr);
-                for (int i = 0; i < 8; ++i) out[i] = u[i];
+                for (int i = 0; i < count; ++i) out[i] = u[i];
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return false;
@@ -211,16 +229,73 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
-        void __fastcall HookHkbSlot25(void* self, void*, void* a1, void* a2) {
-            if (g_origSlot25) g_origSlot25(self, a1, a2);
-            if (g_slot25Logs < 8) {
-                ++g_slot25Logs;
-                std::uint32_t d1[8]{}, d2[8]{};
-                const bool ok1 = SafeReadDwords8(a1, d1);
-                const bool ok2 = SafeReadDwords8(a2, d2);
-                POSE_LOG("SkyDodgeLE [Pose]: slot25#%d self=%p a1=%p(ok=%d) a2=%p(ok=%d) a2[0..3]=%08X %08X %08X %08X",
-                    g_slot25Logs, self, a1, ok1 ? 1 : 0, a2, ok2 ? 1 : 0,
-                    d2[0], d2[1], d2[2], d2[3]);
+        bool InstallInlineHook6(std::uint32_t targetVA, const std::uint8_t* expect, std::size_t expectLen, void* hookFn, void** outOrig) {
+            if (!expect || expectLen < kHkbGenStealLen || !hookFn || !outOrig) return false;
+            std::uint8_t have[16]{};
+            if (expectLen > sizeof(have)) return false;
+            if (!SafeReadBytesAt(targetVA, have, static_cast<int>(expectLen))) return false;
+            if (std::memcmp(have, expect, expectLen) != 0) return false;
+
+            std::uint8_t* tramp = static_cast<std::uint8_t*>(
+                VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+            if (!tramp) return false;
+
+            std::memcpy(tramp, have, kHkbGenStealLen);
+            tramp[kHkbGenStealLen] = 0xE9; // JMP rel32 back to targetVA + 6
+            const std::int32_t relBack = static_cast<std::int32_t>(
+                (targetVA + kHkbGenStealLen) - (reinterpret_cast<std::uintptr_t>(tramp) + kHkbGenStealLen + 5u));
+            std::memcpy(tramp + kHkbGenStealLen + 1u, &relBack, sizeof(relBack));
+            FlushInstructionCache(GetCurrentProcess(), tramp, 32);
+
+            DWORD oldProt = 0;
+            if (!VirtualProtect(reinterpret_cast<void*>(targetVA), kHkbGenStealLen, PAGE_EXECUTE_READWRITE, &oldProt)) {
+                VirtualFree(tramp, 0, MEM_RELEASE);
+                return false;
+            }
+            auto* site = reinterpret_cast<std::uint8_t*>(targetVA);
+            site[0] = 0xE9; // JMP rel32 to hookFn
+            const std::int32_t relHook = static_cast<std::int32_t>(
+                reinterpret_cast<std::uintptr_t>(hookFn) - (targetVA + 5u));
+            std::memcpy(site + 1, &relHook, sizeof(relHook));
+            site[5] = 0x90; // NOP pad
+            VirtualProtect(reinterpret_cast<void*>(targetVA), kHkbGenStealLen, oldProt, &oldProt);
+            FlushInstructionCache(GetCurrentProcess(), site, kHkbGenStealLen);
+
+            g_trampoline = tramp;
+            *outOrig = tramp;
+            return true;
+        }
+
+        void __fastcall HookHkbBehaviorGraphGenerate(
+            void*         self,
+            void*         /*edx*/,
+            void*         context,
+            void*         genCtx,
+            std::uint32_t flag,
+            float         deltaTime,
+            void*         output)
+        {
+            if (g_origHkbGenerate) {
+                g_origHkbGenerate(self, context, genCtx, flag, deltaTime, output);
+            }
+
+            const long idx = InterlockedIncrement(&g_genLogCount);
+            if (idx <= 8) {
+                std::uint32_t outD[12]{};
+                std::uint32_t ctxD[8]{};
+                const bool okOut = SafeReadDwords(output, outD, 12);
+                const bool okCtx = SafeReadDwords(context, ctxD, 8);
+                POSE_LOG("SkyDodgeLE [Pose]: gen#%ld self=%p ctx=%p(ok=%d) genCtx=%p flag=%u dt=%.4f out=%p(ok=%d)",
+                    idx, self, context, okCtx ? 1 : 0, genCtx,
+                    static_cast<unsigned>(flag & 0xFFu), deltaTime, output, okOut ? 1 : 0);
+                if (okOut) {
+                    POSE_LOG("SkyDodgeLE [Pose]: gen#%ld out[0..7]=%08X %08X %08X %08X | %08X %08X %08X %08X",
+                        idx, outD[0], outD[1], outD[2], outD[3], outD[4], outD[5], outD[6], outD[7]);
+                }
+                if (okCtx) {
+                    POSE_LOG("SkyDodgeLE [Pose]: gen#%ld ctx[0..5]=%08X %08X %08X %08X %08X %08X",
+                        idx, ctxD[0], ctxD[1], ctxD[2], ctxD[3], ctxD[4], ctxD[5]);
+                }
             }
         }
 
@@ -583,19 +658,19 @@ namespace SkyDodgeLE::Pose {
                 POSE_LOG("SkyDodgeLE [Pose]: hkbBG[%02d]=0x%08X  (non-text)", i, fn);
             }
         }
-        // Hook hkbBG[25] (0x00BC4800, 54 bytes, ret=8) to verify if it is generate(ctx, output) or sibling.
-        const bool ok25 = InstallVtblSlot(kHkbBehaviorGraphVtbl, 25, 0x00BC4800u, reinterpret_cast<void*>(&HookHkbSlot25), reinterpret_cast<void**>(&g_origSlot25));
-        out.processPoseHooked = ok25;
-        POSE_LOG("SkyDodgeLE [Pose]: pass-through hook slot25(ret=8)=%d", ok25 ? 1 : 0);
-
-        // Dump the last 24 bytes of hkbBG[05] region near +0x678 and scan 0x00BC6090..0x00BC7000 for hkbGeneratorOutput::generate prologue.
-        std::uint8_t ep[24]{};
-        if (SafeReadBytesAt(0x00BC6090u + 0x664u, ep, 24)) {
-            POSE_LOG("SkyDodgeLE [Pose]: hkbBG[05] end bytes @+0x664: %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X %02X",
-                ep[0],ep[1],ep[2],ep[3],ep[4],ep[5],ep[6],ep[7],
-                ep[8],ep[9],ep[10],ep[11],ep[12],ep[13],ep[14],ep[15],
-                ep[16],ep[17],ep[18],ep[19],ep[20],ep[21],ep[22],ep[23]);
-        }
+        // Install byte-signature-guarded 6-byte inline trampoline on hkbBehaviorGraph::generate (0x00BC8340).
+        static const std::uint8_t kExpectGen[11] = {
+            0x55, 0x8B, 0xEC, 0x83, 0xE4, 0xF0, 0xA1, 0x74, 0x86, 0xBB, 0x01
+        };
+        const bool okGen = InstallInlineHook6(
+            kHkbBehaviorGraphGenerateVA,
+            kExpectGen,
+            sizeof(kExpectGen),
+            reinterpret_cast<void*>(&HookHkbBehaviorGraphGenerate),
+            reinterpret_cast<void**>(&g_origHkbGenerate));
+        out.processPoseHooked = okGen;
+        POSE_LOG("SkyDodgeLE [Pose]: hkbBehaviorGraph::generate inline hook @0x%08X -> %s (tramp=%p)",
+            kHkbBehaviorGraphGenerateVA, okGen ? "INSTALLED" : "SIG-MISMATCH", static_cast<void*>(g_trampoline));
 #endif
 
         m_targets = out;
