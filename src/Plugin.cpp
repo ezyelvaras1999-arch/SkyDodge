@@ -117,6 +117,15 @@ namespace {
             const std::size_t poseClips = SkyDodgeLE::Pose::PoseDriver32::Get().LoadClips();
             SkyDodgeLE::Pose::PoseDriver32::Get().ProbeHookTargets();
             const bool ftOk = SkyDodgeLE::FrameTick::Install();
+            // Dynamic optional bridge to DragonbornUnleashed.dll (zero link-time dependency).
+            if (HMODULE duMod = GetModuleHandleA("DragonbornUnleashed.dll")) {
+                using DuGetLockedFn = UInt32 (__cdecl *)();
+                using DuOwnsRotFn   = bool   (__cdecl *)();
+                const auto duLocked = reinterpret_cast<DuGetLockedFn>(GetProcAddress(duMod, "DU_GetLockedFormID"));
+                const auto duRot    = reinterpret_cast<DuOwnsRotFn>(GetProcAddress(duMod, "DU_TargetOwnsRotation"));
+                _MESSAGE("SkyDodgeLE [DU]: DragonbornUnleashed.dll detected (DU_GetLockedFormID=%d DU_TargetOwnsRotation=%d).",
+                    duLocked ? 1 : 0, duRot ? 1 : 0);
+            }
             _MESSAGE("SkyDodgeLE: DataLoaded (profile=%s, iFrameMode=%d, frameTick=%d, hdHook=%d, poseClips=%u).",
                 SkyDodgeLE::Config::Get().Data().eventProfileName.c_str(),
                 SkyDodgeLE::Config::Get().Data().iFrameMode,
@@ -135,7 +144,7 @@ extern "C" {
 
         info->infoVersion = PluginInfo::kInfoVersion;
         info->name = "SkyDodgeLE";
-        info->version = 31;
+        info->version = 33;
 
         if (skse->isEditor) return false;
         if (skse->runtimeVersion != RUNTIME_VERSION_1_9_32_0) {
@@ -155,7 +164,7 @@ extern "C" {
             g_messaging->RegisterListener(g_pluginHandle, "SKSE", OnMessage);
         }
 
-        _MESSAGE("SkyDodgeLE v0.31.2 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
+        _MESSAGE("SkyDodgeLE v0.33 loaded (KHA-OS Nordic 6.1, CapturePopup, PoseDriver32/ClipBank32/HkxAnim32).");
         return true;
     }
 }

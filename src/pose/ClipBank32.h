@@ -65,7 +65,7 @@ namespace SkyDodgeLE::Pose {
         // Maps 8-way vanilla dodge direction (0=F, 1=FR, 2=R, 3=BR, 4=B, 5=BL, 6=L, 7=FL)
         // to Freeflow Combat naming: RollForward..RollForwardLeft / StepDodgeForward..StepDodgeForwardLeft.
         // Falls back to Forward if a diagonal clip is missing.
-        const ClipData32* FindDodgeClip(bool isRoll, int dir8) const;
+        const ClipData32* FindDodgeClip(bool isRoll, int dir8, bool preferTudm = false) const;
 
         // Smooth 4-frame Catmull-Rom pose sampling into outPose[0..count-1].
         // Optional boneSkipMask[track] == true leaves outPose[track] untouched.

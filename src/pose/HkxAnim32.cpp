@@ -1,10 +1,13 @@
 #include "HkxAnim32.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 
 namespace SkyDodgeLE::Pose {
@@ -175,103 +178,25 @@ namespace SkyDodgeLE::Pose {
             a.s.assign(n, { 1.0, 1.0, 1.0 });
         }
 
-        // Verified LE 32-bit offsets inside hkaAnimation base:
-        //   duration @ +0x0C, numberOfTransformTracks @ +0x10, annotationTracks @ +0x1C (stride 16B: trackName@0, annotations@4)
-        //   hkaAnnotationTrack::annotations element (LE 32-bit, stride 8B): float time @ +0, const char* text @ +4
-        void DecodeAnnotationsLE(const PackReader32& p, std::uint32_t animOff, HkxAnimation32& out) {
-            const auto [aa, an] = p.Array(animOff + 0x1Cu);
-            for (int i = 0; i < an; ++i) {
-                const std::uint32_t trOff = aa + static_cast<std::uint32_t>(i) * 16u;
-                const auto [e, en] = p.Array(trOff + 4u);
-                for (int k = 0; k < en; ++k) {
-                    const std::uint32_t evOff = e + static_cast<std::uint32_t>(k) * 8u;
-                    const float tm = At<float>(p.b, p.size, evOff);
-                    out.annotations.emplace_back(
-                        std::nearbyint(static_cast<double>(tm) * 1e4) / 1e4,
-                        p.String(evOff + 4u));
-                }
-            }
-        }
-
-        HkxAnimation32 DecodeUncompressedLE(const PackReader32& p, std::uint32_t o) {
-            HkxAnimation32 out;
-            const auto [a, n] = p.Array(o + (p.is64 ? 56u : 0x28u));
-            const int tracks = At<std::int32_t>(p.b, p.size, std::size_t{ o } + (p.is64 ? 24u : 0x10u));
-            AllocAnim(out, At<float>(p.b, p.size, std::size_t{ o } + (p.is64 ? 20u : 0x0Cu)), tracks > 0 ? n / tracks : 0, tracks);
-            for (std::size_t i = 0; i < out.t.size(); ++i) {
-                const auto x = At<std::array<float, 12>>(p.b, p.size, a + 48 * i);
-                out.t[i] = { x[0], x[1], x[2] };
-                out.q[i] = { x[4], x[5], x[6], x[7] };
-                out.s[i] = { x[8], x[9], x[10] };
-            }
-            DecodeAnnotationsLE(p, o, out);
-            return out;
-        }
-    }
-
-    std::vector<std::uint8_t> ReadFileBytes(const char* path) {
-        if (!path || !path[0]) return {};
-        std::ifstream is(path, std::ios::binary | std::ios::ate);
-        if (!is.is_open()) return {};
-        const auto n = static_cast<std::int64_t>(is.tellg());
-        if (n <= 0 || n > 128000000) return {};
-        std::vector<std::uint8_t> b(static_cast<std::size_t>(n));
-        is.seekg(0);
-        if (!is.read(reinterpret_cast<char*>(b.data()), n)) return {};
-        return b;
-    }
-
-    bool ReadHkxAnimation32(
-        const std::uint8_t* data,
-        std::size_t size,
-        HkxAnimation32& outAnim,
-        std::string& outError)
-    {
-        outAnim = {};
-        outError.clear();
-        if (!data || size < 64) {
-            outError = "empty or too small";
-            return false;
-        }
-        try {
-            const PackReader32 p(data, size);
-            std::uint32_t o = 0;
-            for (const auto& [name, at] : p.objects) {
-                if (name == "hkaSplineCompressedAnimation" && !o) o = at;
-            }
-            if (!o) {
-                for (const auto& [name, at] : p.objects) {
-                    if (name == "hkaInterleavedUncompressedAnimation") {
-                        outAnim = DecodeUncompressedLE(p, at);
-                        return true;
-                    }
-                }
-                outError = "no supported animation object in packfile";
-                return false;
-            }
-
-            // VERIFIED LE 32-bit offsets inside hkaSplineCompressedAnimation:
-            //   duration @ 0x0C, tracks @ 0x10, annotations @ 0x1C
-            //   numFrames @ 0x28, numBlocks @ 0x2C, maxFramesPerBlock @ 0x30, maskAndQuantizationSize @ 0x34
-            //   blockOffsets @ 0x44, data @ 0x74
-            const std::size_t O = o;
-            const float dur   = At<float>(p.b, p.size, O + (p.is64 ? 20u : 0x0Cu));
-            const int ntr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 24u : 0x10u));
-            const int nfr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 56u : 0x28u));
-            const int nbl     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 60u : 0x2Cu));
-            const int maxf    = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 64u : 0x30u));
-            const int maskq   = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 68u : 0x34u));
-            AllocAnim(outAnim, dur, nfr, ntr);
+        // Shared spline block decoder used by both binary Havok packfiles (LE/SE) and XML <hktagfile>.
+        void DecodeSplineBlocks(
+            const Bytes&                      d,
+            const std::vector<std::uint32_t>& blockOffsets,
+            int                               ntr,
+            int                               nfr,
+            int                               nbl,
+            int                               maxf,
+            int                               maskq,
+            double                            duration,
+            HkxAnimation32&                   outAnim)
+        {
+            AllocAnim(outAnim, duration, nfr, ntr);
             if (nbl < 1 || nbl > nfr + 1 || maxf < 2 || maxf > 4096 || maskq < 0) {
                 throw std::runtime_error("invalid spline block parameters");
             }
-
-            const auto [bo, bn] = p.Array(o + (p.is64 ? 88u : 0x44u));
-            const auto [da, dn] = p.Array(o + (p.is64 ? 152u : 0x74u));
-            if (bn < nbl || std::size_t{ da } + static_cast<std::size_t>(dn) > p.size) {
-                throw std::runtime_error("spline data out of bounds");
+            if (static_cast<int>(blockOffsets.size()) < nbl) {
+                throw std::runtime_error("blockOffsets smaller than numBlocks");
             }
-            const Bytes d(p.b + da, p.b + da + dn);
 
             struct Spline {
                 int n = 0;
@@ -295,7 +220,10 @@ namespace SkyDodgeLE::Pose {
             std::vector<Quat> cq;
             std::vector<std::array<double, 3>> cp;
             for (int bi = 0; bi < nbl; ++bi) {
-                const std::size_t base = At<std::uint32_t>(p.b, p.size, std::size_t{ bo } + 4 * static_cast<std::size_t>(bi));
+                const std::size_t base = blockOffsets[static_cast<std::size_t>(bi)];
+                if (base >= d.size() || base + static_cast<std::size_t>(maskq) > d.size()) {
+                    throw std::runtime_error("spline block offset out of bounds");
+                }
                 const int f0 = bi * (maxf - 1);
                 const int f1 = std::min(nfr, f0 + maxf);
                 std::size_t q = base + static_cast<std::size_t>(maskq);
@@ -400,7 +328,249 @@ namespace SkyDodgeLE::Pose {
                     readVec(outAnim.s, m[3], (m[0] >> 6) & 3, 1.0);
                 }
             }
+        }
 
+        // Verified LE 32-bit offsets inside hkaAnimation base:
+        //   duration @ +0x0C, numberOfTransformTracks @ +0x10, annotationTracks @ +0x1C (stride 16B: trackName@0, annotations@4)
+        //   hkaAnnotationTrack::annotations element (LE 32-bit, stride 8B): float time @ +0, const char* text @ +4
+        void DecodeAnnotationsLE(const PackReader32& p, std::uint32_t animOff, HkxAnimation32& out) {
+            const auto [aa, an] = p.Array(animOff + 0x1Cu);
+            for (int i = 0; i < an; ++i) {
+                const std::uint32_t trOff = aa + static_cast<std::uint32_t>(i) * 16u;
+                const auto [e, en] = p.Array(trOff + 4u);
+                for (int k = 0; k < en; ++k) {
+                    const std::uint32_t evOff = e + static_cast<std::uint32_t>(k) * 8u;
+                    const float tm = At<float>(p.b, p.size, evOff);
+                    out.annotations.emplace_back(
+                        std::nearbyint(static_cast<double>(tm) * 1e4) / 1e4,
+                        p.String(evOff + 4u));
+                }
+            }
+        }
+
+        HkxAnimation32 DecodeUncompressedLE(const PackReader32& p, std::uint32_t o) {
+            HkxAnimation32 out;
+            const auto [a, n] = p.Array(o + (p.is64 ? 56u : 0x28u));
+            const int tracks = At<std::int32_t>(p.b, p.size, std::size_t{ o } + (p.is64 ? 24u : 0x10u));
+            AllocAnim(out, At<float>(p.b, p.size, std::size_t{ o } + (p.is64 ? 20u : 0x0Cu)), tracks > 0 ? n / tracks : 0, tracks);
+            for (std::size_t i = 0; i < out.t.size(); ++i) {
+                const auto x = At<std::array<float, 12>>(p.b, p.size, a + 48 * i);
+                out.t[i] = { x[0], x[1], x[2] };
+                out.q[i] = { x[4], x[5], x[6], x[7] };
+                out.s[i] = { x[8], x[9], x[10] };
+            }
+            DecodeAnnotationsLE(p, o, out);
+            return out;
+        }
+
+        // Detects Havok <hktagfile> XML (used natively by TUDM 3rd-person .hkx clips).
+        bool LooksLikeXmlHkTagfile(const std::uint8_t* data, std::size_t size) {
+            std::size_t i = 0;
+            if (size >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) {
+                i = 3;
+            }
+            while (i < size && (data[i] == ' ' || data[i] == '\t' || data[i] == '\r' || data[i] == '\n')) {
+                ++i;
+            }
+            const std::size_t rem = (i < size) ? (size - i) : 0;
+            if (rem < 10) return false;
+            const std::string_view head(reinterpret_cast<const char*>(data + i), std::min<std::size_t>(rem, 128));
+            return head.rfind("<?xml", 0) == 0 || head.rfind("<hktagfile", 0) == 0;
+        }
+
+        bool ExtractXmlTagBody(
+            std::string_view block,
+            const char*      openTagPrefix,
+            const char*      closeTag,
+            std::string_view& outBody)
+        {
+            const std::size_t pos = block.find(openTagPrefix);
+            if (pos == std::string_view::npos) return false;
+            const std::size_t gt = block.find('>', pos);
+            if (gt == std::string_view::npos) return false;
+            const std::size_t end = block.find(closeTag, gt + 1);
+            if (end == std::string_view::npos) return false;
+            outBody = block.substr(gt + 1, end - (gt + 1));
+            return true;
+        }
+
+        int ParseXmlInt(std::string_view block, const char* openTagPrefix) {
+            std::string_view body;
+            if (!ExtractXmlTagBody(block, openTagPrefix, "</int>", body)) {
+                throw std::runtime_error(std::string("missing XML int: ") + openTagPrefix);
+            }
+            const std::string tmp(body);
+            char* endPtr = nullptr;
+            const long v = std::strtol(tmp.c_str(), &endPtr, 10);
+            if (endPtr == tmp.c_str()) {
+                throw std::runtime_error(std::string("invalid XML int: ") + openTagPrefix);
+            }
+            return static_cast<int>(v);
+        }
+
+        double ParseXmlReal(std::string_view block, const char* openTagPrefix) {
+            std::string_view body;
+            if (!ExtractXmlTagBody(block, openTagPrefix, "</real>", body)) {
+                throw std::runtime_error(std::string("missing XML real: ") + openTagPrefix);
+            }
+            std::size_t i = 0;
+            while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) ++i;
+            if (i < body.size() && (body[i] == 'x' || body[i] == 'X')) {
+                const std::string hexStr(body.substr(i + 1));
+                char* endPtr = nullptr;
+                const unsigned long bits = std::strtoul(hexStr.c_str(), &endPtr, 16);
+                if (endPtr != hexStr.c_str()) {
+                    const std::uint32_t u32 = static_cast<std::uint32_t>(bits);
+                    float f = 0.0f;
+                    std::memcpy(&f, &u32, sizeof(f));
+                    return static_cast<double>(f);
+                }
+            }
+            const std::string decStr(body.substr(i));
+            char* endPtr = nullptr;
+            const double v = std::strtod(decStr.c_str(), &endPtr);
+            if (endPtr == decStr.c_str()) {
+                throw std::runtime_error(std::string("invalid XML real: ") + openTagPrefix);
+            }
+            return v;
+        }
+
+        template <typename T>
+        std::vector<T> ParseXmlDecimalArray(std::string_view block, const char* openTagPrefix) {
+            std::string_view body;
+            if (!ExtractXmlTagBody(block, openTagPrefix, "</array>", body)) {
+                throw std::runtime_error(std::string("missing XML array: ") + openTagPrefix);
+            }
+            std::vector<T> out;
+            const char* p = body.data();
+            const char* const end = p + body.size();
+            while (p < end) {
+                while (p < end && std::isspace(static_cast<unsigned char>(*p))) ++p;
+                if (p >= end) break;
+                if (p + 1 < end && p[0] == '<' && p[1] == '!') {
+                    while (p < end && *p != '>') ++p;
+                    if (p < end) ++p;
+                    continue;
+                }
+                std::uint32_t v = 0;
+                bool any = false;
+                while (p < end && *p >= '0' && *p <= '9') {
+                    v = v * 10u + static_cast<std::uint32_t>(*p - '0');
+                    any = true;
+                    ++p;
+                }
+                if (!any) {
+                    ++p;
+                    continue;
+                }
+                out.push_back(static_cast<T>(v));
+            }
+            return out;
+        }
+
+        bool ReadHkTagfileXmlAnimation32(
+            const std::uint8_t* data,
+            std::size_t         size,
+            HkxAnimation32&     outAnim,
+            std::string&        outError)
+        {
+            const std::string_view xml(reinterpret_cast<const char*>(data), size);
+            const std::size_t objPos = xml.find("type=\"hkaSplineCompressedAnimation\"");
+            if (objPos == std::string_view::npos) {
+                outError = "XML hktagfile has no hkaSplineCompressedAnimation object";
+                return false;
+            }
+            const std::size_t objEnd = xml.find("</object>", objPos);
+            if (objEnd == std::string_view::npos) {
+                outError = "XML hktagfile truncated hkaSplineCompressedAnimation object";
+                return false;
+            }
+            const std::string_view block = xml.substr(objPos, objEnd - objPos);
+
+            const double dur   = ParseXmlReal(block, "<real name=\"duration\"");
+            const int ntr      = ParseXmlInt(block, "<int name=\"numberOfTransformTracks\"");
+            const int nfr      = ParseXmlInt(block, "<int name=\"numFrames\"");
+            const int nbl      = ParseXmlInt(block, "<int name=\"numBlocks\"");
+            const int maxf     = ParseXmlInt(block, "<int name=\"maxFramesPerBlock\"");
+            const int maskq    = ParseXmlInt(block, "<int name=\"maskAndQuantizationSize\"");
+            const auto offsets = ParseXmlDecimalArray<std::uint32_t>(block, "<array name=\"blockOffsets\"");
+            const auto bytes   = ParseXmlDecimalArray<std::uint8_t>(block, "<array name=\"data\"");
+
+            DecodeSplineBlocks(bytes, offsets, ntr, nfr, nbl, maxf, maskq, dur, outAnim);
+            return true;
+        }
+    }
+
+    std::vector<std::uint8_t> ReadFileBytes(const char* path) {
+        if (!path || !path[0]) return {};
+        std::ifstream is(path, std::ios::binary | std::ios::ate);
+        if (!is.is_open()) return {};
+        const auto n = static_cast<std::int64_t>(is.tellg());
+        if (n <= 0 || n > 128000000) return {};
+        std::vector<std::uint8_t> b(static_cast<std::size_t>(n));
+        is.seekg(0);
+        if (!is.read(reinterpret_cast<char*>(b.data()), n)) return {};
+        return b;
+    }
+
+    bool ReadHkxAnimation32(
+        const std::uint8_t* data,
+        std::size_t size,
+        HkxAnimation32& outAnim,
+        std::string& outError)
+    {
+        outAnim = {};
+        outError.clear();
+        if (!data || size < 64) {
+            outError = "empty or too small";
+            return false;
+        }
+        try {
+            if (LooksLikeXmlHkTagfile(data, size)) {
+                return ReadHkTagfileXmlAnimation32(data, size, outAnim, outError);
+            }
+
+            const PackReader32 p(data, size);
+            std::uint32_t o = 0;
+            for (const auto& [name, at] : p.objects) {
+                if (name == "hkaSplineCompressedAnimation" && !o) o = at;
+            }
+            if (!o) {
+                for (const auto& [name, at] : p.objects) {
+                    if (name == "hkaInterleavedUncompressedAnimation") {
+                        outAnim = DecodeUncompressedLE(p, at);
+                        return true;
+                    }
+                }
+                outError = "no supported animation object in packfile";
+                return false;
+            }
+
+            // VERIFIED LE 32-bit offsets inside hkaSplineCompressedAnimation:
+            //   duration @ 0x0C, tracks @ 0x10, annotations @ 0x1C
+            //   numFrames @ 0x28, numBlocks @ 0x2C, maxFramesPerBlock @ 0x30, maskAndQuantizationSize @ 0x34
+            //   blockOffsets @ 0x44, data @ 0x74
+            const std::size_t O = o;
+            const float dur   = At<float>(p.b, p.size, O + (p.is64 ? 20u : 0x0Cu));
+            const int ntr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 24u : 0x10u));
+            const int nfr     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 56u : 0x28u));
+            const int nbl     = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 60u : 0x2Cu));
+            const int maxf    = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 64u : 0x30u));
+            const int maskq   = At<std::int32_t>(p.b, p.size, O + (p.is64 ? 68u : 0x34u));
+
+            const auto [bo, bn] = p.Array(o + (p.is64 ? 88u : 0x44u));
+            const auto [da, dn] = p.Array(o + (p.is64 ? 152u : 0x74u));
+            if (bn < nbl || std::size_t{ da } + static_cast<std::size_t>(dn) > p.size) {
+                throw std::runtime_error("spline data out of bounds");
+            }
+            const Bytes d(p.b + da, p.b + da + dn);
+            std::vector<std::uint32_t> blockOffsets(static_cast<std::size_t>(nbl));
+            for (int bi = 0; bi < nbl; ++bi) {
+                blockOffsets[static_cast<std::size_t>(bi)] =
+                    At<std::uint32_t>(p.b, p.size, std::size_t{ bo } + 4 * static_cast<std::size_t>(bi));
+            }
+
+            DecodeSplineBlocks(d, blockOffsets, ntr, nfr, nbl, maxf, maskq, dur, outAnim);
             DecodeAnnotationsLE(p, o, outAnim);
             return true;
         } catch (const std::exception& e) {

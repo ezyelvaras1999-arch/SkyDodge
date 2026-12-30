@@ -62,6 +62,10 @@ namespace SkyDodgeLE::Pose {
         const ClipBank32& Bank() const { return m_bank; }
         std::size_t LoadedClipCount() const { return m_bank.Size(); }
 
+        // Switches active clip pack priority (true = TUDM/DMC roll_*/sidestep_*, false = SimpleDodge/Freeflow).
+        void SetPreferTudm(bool prefer) { m_preferTudm = prefer; }
+        bool PreferTudm() const { return m_preferTudm; }
+
         // Starts a dodge clip on the given actor FormID using vanilla 8-way direction (dir8).
         // Returns false if no matching clip is loaded in ClipBank32.
         bool StartDodge(std::uint32_t formID, const PosePlayParams32& params);
@@ -109,6 +113,7 @@ namespace SkyDodgeLE::Pose {
         ClipBank32                                  m_bank;
         mutable std::mutex                          m_lock;
         std::unordered_map<std::uint32_t, PoseSlot32> m_slots;
+        bool                                        m_preferTudm{ false };
         HookTargets32                               m_targets{};
     };
 

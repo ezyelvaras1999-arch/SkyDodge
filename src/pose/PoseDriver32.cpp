@@ -13,6 +13,7 @@
 #endif
 
 #if defined(RUNTIME)
+#include "../Config.h"
 #define POSE_LOG(fmt, ...) _MESSAGE(fmt, ##__VA_ARGS__)
 #else
 #include <cstdio>
@@ -216,6 +217,7 @@ namespace SkyDodgeLE::Pose {
         static volatile long g_trackProbeLogs  = 0;
         static volatile long g_poseApplyLogs   = 0;
         static std::mutex    g_poseWriteLock;
+        static void*         g_dodgeTargetSelf = nullptr;
         static LARGE_INTEGER g_qpcFreq{};
         static LARGE_INTEGER g_lastApplyQpc{};
 
@@ -470,7 +472,13 @@ namespace SkyDodgeLE::Pose {
                             self, hkbChar);
                     }
                 }
-                if (probed && tp.poseIdx >= 0) {
+                if (probed && tp.poseIdx >= 0 && tp.hPose.m_numData >= 90 && tp.hPose.m_numData <= 130) {
+                    if (g_dodgeTargetSelf == nullptr) {
+                        g_dodgeTargetSelf = self;
+                    }
+                    if (g_dodgeTargetSelf != nullptr && self != g_dodgeTargetSelf) {
+                        return;
+                    }
                     const float stepDt = ComputeRealFrameDtLocked();
                     if (stepDt > 0.0f) {
                         BoneTransform32 localPose[256]{};
@@ -721,7 +729,12 @@ namespace SkyDodgeLE::Pose {
 
     bool PoseDriver32::StartDodge(std::uint32_t formID, const PosePlayParams32& params) {
         if (formID == 0) return false;
-        const ClipData32* clip = m_bank.FindDodgeClip(params.isRoll, params.dir8);
+#if defined(RUNTIME)
+        const std::string& prof = SkyDodgeLE::Config::Get().Data().eventProfileName;
+        const bool isTudmProf = (prof.find("tudm") != std::string::npos) || (prof.find("TUDM") != std::string::npos);
+        m_preferTudm = isTudmProf;
+#endif
+        const ClipData32* clip = m_bank.FindDodgeClip(params.isRoll, params.dir8, m_preferTudm);
         if (!clip || clip->numFrames == 0 || clip->duration <= 1e-4f) {
             return false;
         }
@@ -743,9 +756,9 @@ namespace SkyDodgeLE::Pose {
         slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
         m_slots[formID] = slot;
 #if defined(_WIN32)
-        if (formID == 0x14u) g_playerPlaying.store(true, std::memory_order_relaxed);
-        POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d clip='%s' genCallsSoFar=%ld",
-            formID, params.dir8, params.isRoll ? 1 : 0, clip->id.c_str(), g_totalGenCalls);
+        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerPlaying.store(true, std::memory_order_relaxed); }
+        POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d preferTudm=%d clip='%s' tracks=%u genCallsSoFar=%ld",
+            formID, params.dir8, params.isRoll ? 1 : 0, m_preferTudm ? 1 : 0, clip->id.c_str(), clip->numTracks, g_totalGenCalls);
 #endif
         return true;
     }
@@ -761,7 +774,7 @@ namespace SkyDodgeLE::Pose {
             it->second.active = false;
             it->second.currentWeight = 0.0f;
 #if defined(_WIN32)
-            if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+            if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerPlaying.store(false, std::memory_order_relaxed); }
 #endif
         }
     }
@@ -770,7 +783,7 @@ namespace SkyDodgeLE::Pose {
         std::lock_guard<std::mutex> lock(m_lock);
         m_slots.erase(formID);
 #if defined(_WIN32)
-        if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerPlaying.store(false, std::memory_order_relaxed); }
 #endif
     }
 
@@ -778,7 +791,7 @@ namespace SkyDodgeLE::Pose {
         std::lock_guard<std::mutex> lock(m_lock);
         m_slots.clear();
 #if defined(_WIN32)
-        g_playerPlaying.store(false, std::memory_order_relaxed);
+        g_dodgeTargetSelf = nullptr; g_playerPlaying.store(false, std::memory_order_relaxed);
 #endif
     }
 
@@ -853,7 +866,7 @@ namespace SkyDodgeLE::Pose {
         if (slot.fadingOut && slot.currentWeight <= 1e-4f) {
             slot.active = false;
 #if defined(_WIN32)
-            if (formID == 0x14u) g_playerPlaying.store(false, std::memory_order_relaxed);
+            if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerPlaying.store(false, std::memory_order_relaxed); }
 #endif
             return false;
         }
@@ -884,16 +897,34 @@ namespace SkyDodgeLE::Pose {
         PoseSlot32& slot = it->second;
         if (slot.timeSec <= slot.motionTimeSec) return false;
 
-        const BoneTransform32 delta = ClipBank32::SampleRootDelta(
-            *slot.clip,
-            slot.motionTimeSec,
-            slot.timeSec);
-        slot.motionTimeSec = slot.timeSec;
+        const float t0 = slot.motionTimeSec;
+        const float t1 = slot.timeSec;
+        const BoneTransform32 delta = ClipBank32::SampleRootDelta(*slot.clip, t0, t1);
+        slot.motionTimeSec = t1;
 
         const float s = slot.params.rootMotionScale * slot.currentWeight;
-        outDisp[0] = delta.pos[0] * s;
-        outDisp[1] = delta.pos[1] * s;
-        outDisp[2] = delta.pos[2] * s;
+        const float clipHoriz = std::hypot(slot.clip->totalForwardDisp, slot.clip->totalLateralDisp);
+        if (clipHoriz < 5.0f && slot.clip->duration > 1e-4f) {
+            // In-place clip fallback (e.g. Freeflow simpledodge): smooth cosine-eased 8-way displacement.
+            // Vanilla Skyrim axes: +Y = Forward, +X = Right.
+            constexpr float kPi = 3.14159265358979323846f;
+            const float u0 = std::clamp(t0 / slot.clip->duration, 0.0f, 1.0f);
+            const float u1 = std::clamp(t1 / slot.clip->duration, 0.0f, 1.0f);
+            const float ease0 = 0.5f * (1.0f - std::cos(kPi * u0));
+            const float ease1 = 0.5f * (1.0f - std::cos(kPi * u1));
+            const float totalDist = slot.params.isRoll ? 220.0f : 150.0f;
+            const float stepDist = totalDist * (ease1 - ease0) * s;
+            const int d = ((slot.params.dir8 % 8) + 8) % 8;
+            static constexpr float kDirX[8] = { 0.0f,  0.70710678f,  1.0f,  0.70710678f,  0.0f, -0.70710678f, -1.0f, -0.70710678f };
+            static constexpr float kDirY[8] = { 1.0f,  0.70710678f,  0.0f, -0.70710678f, -1.0f, -0.70710678f,  0.0f,  0.70710678f };
+            outDisp[0] = kDirX[d] * stepDist;
+            outDisp[1] = kDirY[d] * stepDist;
+            outDisp[2] = 0.0f;
+        } else {
+            outDisp[0] = delta.pos[0] * s;
+            outDisp[1] = delta.pos[1] * s;
+            outDisp[2] = delta.pos[2] * s;
+        }
         std::memcpy(outRot, delta.rot, sizeof(delta.rot));
         return true;
     }
