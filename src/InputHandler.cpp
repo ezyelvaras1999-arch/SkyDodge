@@ -83,11 +83,14 @@ namespace SkyDodgeLE {
     }
 
     void InputHandler::QueueDodge() {
+        const float buf = Config::Get().Snapshot().inputBufferTime;
+        std::lock_guard<std::mutex> lock(m_lock);
         m_dodgeQueued = true;
-        m_bufferTimer = Config::Get().Data().inputBufferTime;
+        m_bufferTimer = buf;
     }
 
     void InputHandler::UpdateMovementBit(std::uint32_t keyCode, bool isDown) {
+        std::lock_guard<std::mutex> lock(m_lock);
         if (keyCode == 17) m_keyW = isDown;
         else if (keyCode == 31) m_keyS = isDown;
         else if (keyCode == 30) m_keyA = isDown;
@@ -178,6 +181,7 @@ namespace SkyDodgeLE {
     }
 
     void InputHandler::Update(float deltaSec) {
+        std::lock_guard<std::mutex> lock(m_lock);
         if (m_dodgeQueued) {
             m_bufferTimer -= deltaSec;
             if (m_bufferTimer <= 0.0f) m_dodgeQueued = false;
@@ -187,6 +191,7 @@ namespace SkyDodgeLE {
     }
 
     bool InputHandler::ConsumeDodgeRequest() {
+        std::lock_guard<std::mutex> lock(m_lock);
         if (!m_dodgeQueued) return false;
         m_dodgeQueued = false;
         m_bufferTimer = 0.0f;
@@ -196,7 +201,12 @@ namespace SkyDodgeLE {
     int InputHandler::GetDirection8(float& outX, float& outY) {
         static const float kDirX[8] = { 0.0f,  0.707f, 1.0f,  0.707f,  0.0f, -0.707f, -1.0f, -0.707f };
         static const float kDirY[8] = { 1.0f,  0.707f, 0.0f, -0.707f, -1.0f, -0.707f,  0.0f,  0.707f };
-        const int idx = std::clamp(m_lastDir8, 0, 7);
+        int rawDir = 4;
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            rawDir = m_lastDir8;
+        }
+        const int idx = std::clamp(rawDir, 0, 7);
         outX = kDirX[idx];
         outY = kDirY[idx];
         return idx;

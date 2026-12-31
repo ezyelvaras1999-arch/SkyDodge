@@ -1,5 +1,6 @@
 #pragma once
 #include "pch.h"
+#include <mutex>
 
 namespace SkyDodgeLE {
 
@@ -32,6 +33,7 @@ namespace SkyDodgeLE {
         void UpdateMovementBit(std::uint32_t keyCode, bool isDown);
         void QueueDodge();
 
+        mutable std::mutex m_lock;
         bool m_dodgeQueued = false;
         float m_bufferTimer = 0.0f;
         bool m_sprintDown = false;

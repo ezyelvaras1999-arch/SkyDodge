@@ -45,7 +45,14 @@ namespace {
         constexpr UInt32 kPlayerGraphRecvSlot = 0x010D2008;
         DWORD oldProt = 0;
         if (VirtualProtect(reinterpret_cast<void*>(kPlayerGraphRecvSlot), sizeof(void*), PAGE_READWRITE, &oldProt)) {
-            g_origPlayerAnimRecv = *reinterpret_cast<AnimGraphRecvFn*>(kPlayerGraphRecvSlot);
+            void* cur = *reinterpret_cast<void**>(kPlayerGraphRecvSlot);
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!cur || VirtualQuery(cur, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
+                VirtualProtect(reinterpret_cast<void*>(kPlayerGraphRecvSlot), sizeof(void*), oldProt, &oldProt);
+                _WARNING("SkyDodgeLE: BSAnimationGraphEvent slot 0x010D2008 has invalid target %p - hook NOT installed.", cur);
+                return;
+            }
+            g_origPlayerAnimRecv = reinterpret_cast<AnimGraphRecvFn>(cur);
             *reinterpret_cast<void**>(kPlayerGraphRecvSlot) = reinterpret_cast<void*>(&HookPlayerAnimRecv);
             VirtualProtect(reinterpret_cast<void*>(kPlayerGraphRecvSlot), sizeof(void*), oldProt, &oldProt);
             _MESSAGE("SkyDodgeLE: BSAnimationGraphEvent hook installed (orig=%08X slot=0x010D2008).",
@@ -60,7 +67,11 @@ namespace {
     static void HandleHealthDamageHook(int slot, Actor* target, Actor* attacker, float amount) {
         if (target && amount < 0.0f && SkyDodgeLE::Config::Get().Data().iFrameMode == 0) {
             if (SkyDodgeLE::IFrameManager::Get().IsActorInIFrame(target->formID)) {
-                _MESSAGE("SkyDodgeLE: iFrame blocked hit (target=%08X amount=%.2f).", target->formID, amount);
+                if (SkyDodgeLE::IFrameManager::Get().ConsumePerfectDodgeTrigger(target->formID)) {
+                    _MESSAGE("SkyDodgeLE: PERFECT DODGE triggered (target=%08X amount=%.2f).", target->formID, amount);
+                } else {
+                    _MESSAGE("SkyDodgeLE: iFrame blocked hit (target=%08X amount=%.2f).", target->formID, amount);
+                }
                 return;
             }
         }
@@ -107,8 +118,24 @@ namespace {
 
     void OnMessage(SKSEMessagingInterface::Message* msg) {
         if (!msg) return;
+        if (msg->type == SKSEMessagingInterface::kMessage_PreLoadGame ||
+            msg->type == SKSEMessagingInterface::kMessage_NewGame ||
+            msg->type == SKSEMessagingInterface::kMessage_PostLoadGame) {
+            SkyDodgeLE::DodgeController::Get().ForceReset();
+            return;
+        }
         if (msg->type == SKSEMessagingInterface::kMessage_DataLoaded) {
             SkyDodgeLE::Config::Get().Load(g_iniPath);
+            const auto& loadedCfg = SkyDodgeLE::Config::Get().Data();
+            if (!loadedCfg.enableLog) {
+                gLog.SetLogLevel(IDebugLog::kLevel_FatalError);
+            } else if (loadedCfg.logLevel <= 0) {
+                gLog.SetLogLevel(IDebugLog::kLevel_Warning);
+            } else if (loadedCfg.logLevel == 1) {
+                gLog.SetLogLevel(IDebugLog::kLevel_Message);
+            } else {
+                gLog.SetLogLevel(IDebugLog::kLevel_DebugMessage);
+            }
             SkyDodgeLE::InputHandler::Get().Register();
             InstallPlayerAnimGraphHook();
             InstallHealthDamageHooks();

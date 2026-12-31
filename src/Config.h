@@ -1,6 +1,8 @@
 #pragma once
 #include "pch.h"
 
+#include <mutex>
+
 namespace SkyDodgeLE {
 
     struct EventProfile {
@@ -19,6 +21,8 @@ namespace SkyDodgeLE {
 
     struct Settings {
         bool modEnabled = true;
+        // 0 = Auto (Native se houver clips, senao Nemesis), 1 = Native (PoseDriver32), 2 = Nemesis (Behavior)
+        int dodgeBackend = 0;
 
         // Controls (device: 0=Keyboard, 1=Mouse, 2=Gamepad)
         int dodgeDevice = 0;
@@ -114,7 +118,8 @@ namespace SkyDodgeLE {
         std::string blacklistPerks;
         std::string blacklistKeywords;
 
-        int logLevel = 2;
+        bool enableLog = true;
+        int logLevel = 1;
     };
 
     class Config {
@@ -129,9 +134,14 @@ namespace SkyDodgeLE {
         static const char* ProfileFileByIndex(int index);
         Settings& Mutable() { return m_settings; }
         const Settings& Data() const { return m_settings; }
+        Settings Snapshot() const {
+            std::lock_guard<std::mutex> lock(m_lock);
+            return m_settings;
+        }
 
     private:
         bool LoadProfileInto(const std::string& profileFile, EventProfile& outProfile);
+        mutable std::mutex m_lock;
         std::string m_iniPath = "Data/SKSE/Plugins/SkyDodgeLE.ini";
         Settings m_settings;
     };

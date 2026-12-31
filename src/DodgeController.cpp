@@ -58,22 +58,33 @@ namespace SkyDodgeLE {
         const auto& cfg = Config::Get().Data();
         const int clampedDir = std::clamp(dir8, 0, 7);
 
-        // Route B: if PoseDriver32 clips are loaded, trigger directly (no behavior edits needed).
+        // Realtime backend selection: 0=Auto (Native->Nemesis), 1=Native (PoseDriver32), 2=Nemesis (Behavior).
         bool usedPoseDriver = false;
         const char* ev = (dodgeType == 1 && !cfg.profile.rollEvents[clampedDir].empty())
             ? cfg.profile.rollEvents[clampedDir].c_str()
             : ResolveEventForDirection(clampedDir);
-        if (SkyDodgeLE::Pose::PoseDriver32::Get().LoadedClipCount() > 0) {
+        const bool tryNative = (cfg.dodgeBackend == 0 || cfg.dodgeBackend == 1);
+        const bool allowNemesis = (cfg.dodgeBackend == 0 || cfg.dodgeBackend == 2);
+
+        if (cfg.dodgeBackend == 2) {
+            SkyDodgeLE::Pose::PoseDriver32::Get().StopDodge(actor->formID, 0.05f);
+        }
+        if (tryNative && SkyDodgeLE::Pose::PoseDriver32::Get().LoadedClipCount() > 0) {
             SkyDodgeLE::Pose::PosePlayParams32 pp{};
             pp.isRoll = (dodgeType == 1);
             pp.dir8   = clampedDir;
             usedPoseDriver = SkyDodgeLE::Pose::PoseDriver32::Get().StartDodge(actor->formID, pp);
         }
         if (!usedPoseDriver) {
-            // Fallback: send animation event FIRST so we NEVER drain stamina when the graph rejects it!
+            if (!allowNemesis) {
+                _MESSAGE("SkyDodgeLE: dodge dir=%d REJECTED (Native backend active, no matching clip loaded).", clampedDir);
+                return false;
+            }
+            // Send animation event FIRST so we NEVER drain stamina when the graph rejects it!
             const bool ok = BDIInterface::SendGraphEvent(actor, ev);
             if (!ok) {
-                _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, mode=%d).", clampedDir, ev, cfg.iFrameMode);
+                _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, backend=%d, mode=%d).",
+                    clampedDir, ev, cfg.dodgeBackend, cfg.iFrameMode);
                 return false;
             }
         }
@@ -100,7 +111,7 @@ namespace SkyDodgeLE {
         float iDur = cfg.stepIFrameDuration;
         if (dodgeType == 1) { iStart = cfg.rollIFrameStart; iDur = cfg.rollIFrameDuration; }
         else if (dodgeType == 2) { iStart = cfg.dashIFrameStart; iDur = cfg.dashIFrameDuration; }
-        IFrameManager::Get().Activate(actor, iStart, iDur);
+        IFrameManager::Get().Activate(actor->formID, iStart, iDur);
 
         _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' ACCEPTED [%s] (cost=%.1f mode=%d).", clampedDir, ev, usedPoseDriver ? "PoseDriver32" : "Behavior", cost, cfg.iFrameMode);
 
@@ -116,7 +127,7 @@ namespace SkyDodgeLE {
 
     void DodgeController::NotifyDodgeStop(Actor* actor) {
         if (!actor) return;
-        IFrameManager::Get().Clear(actor);
+        IFrameManager::Get().Clear(actor->formID);
         SkyDodgeLE::Pose::PoseDriver32::Get().StopDodge(actor->formID);
 
         DodgeGraphVars vars;

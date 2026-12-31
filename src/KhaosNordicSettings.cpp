@@ -24,7 +24,7 @@ namespace {
     }
     enum Id : unsigned {
         // General
-        ModEnabled = 1, EventProfile, CombatStyle, DefaultStyle, LockDefault, DodgeSheathed,
+        ModEnabled = 1, DodgeBackend, EventProfile, CombatStyle, DefaultStyle, LockDefault, DodgeSheathed,
         SpeedMethod, SpeedRatio, ClearFlags, ResetAll,
         // Controls
         CapDodgeKey, CapToggleKey, CapSneakKey, GamepadCompat, SneakStyle,
@@ -45,6 +45,7 @@ namespace {
         const auto& s = SkyDodgeLE::Config::Get().Data();
         switch (id) {
             case ModEnabled:     return s.modEnabled ? 1.f : 0.f;
+            case DodgeBackend:   return (float)s.dodgeBackend;
             case EventProfile:   return (float)s.eventProfileIndex;
             case CombatStyle:    return (float)s.combatDodgeStyle;
             case DefaultStyle:   return (float)s.defaultDodgeStyle;
@@ -112,6 +113,13 @@ namespace {
         auto& s = cfg.Mutable();
         switch (id) {
             case ModEnabled:     s.modEnabled = (v >= 0.5f); break;
+            case DodgeBackend: {
+                int b = (int)(v + 0.5f);
+                if (b < 0) b = 0; if (b > 2) b = 2;
+                s.dodgeBackend = b;
+                SkyDodgeLE::DodgeController::Get().ForceReset();
+                break;
+            }
             case EventProfile: {
                 int idx = (int)v;
                 if (idx < 0) idx = 0; if (idx > 4) idx = 4;
@@ -186,6 +194,7 @@ namespace {
         cfg.Save();
     }
 
+    constexpr const char* kBackends[] = { "Auto (Native->Nemesis)", "Native (PoseDriver32)", "Nemesis (Behavior)" };
     constexpr const char* kProfiles[] = { "TK Dodge", "DMCO", "TUDM", "Dodge for All", "SkyDodge (Own)" };
     constexpr const char* kCombatStyles[] = { "Roll + Sidestep", "Roll only", "Sidestep only" };
     constexpr const char* kDefaultStyles[] = { "Last used", "Roll only", "Sidestep only" };
@@ -196,6 +205,7 @@ namespace {
 
     constexpr KhaosUI::Setting g_genLeft[] = {
         { ModEnabled,   "Enable SkyDodge LE",   Check },
+        { DodgeBackend, "Dodge backend",        Choice, 0, 0, kBackends, Count(kBackends) },
         { EventProfile, "Event profile",        Choice, 0, 0, kProfiles, Count(kProfiles) },
         { CombatStyle,  "Combat dodge style",   Choice, 0, 0, kCombatStyles, Count(kCombatStyles) },
         { DefaultStyle, "Default dodge style",  Choice, 0, 0, kDefaultStyles, Count(kDefaultStyles) },
