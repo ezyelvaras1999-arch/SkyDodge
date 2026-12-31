@@ -350,6 +350,28 @@ namespace SkyDodgeLE::Pose {
             }
         }
 
+        bool SafeAddExtractedMotionDelta(const TrackProbe32& tp, const float disp[3]) {
+            if (!tp.valid || !tp.tracksPtr || tp.numTracks < 2) return false;
+            __try {
+                auto* base = reinterpret_cast<std::uint8_t*>(tp.tracksPtr);
+                auto* hdrs = reinterpret_cast<HkbTrackHeader32*>(base + 0x10);
+                // Track 1 is TRACK_EXTRACTED_MOTION (elem=48, nData=1) in Havok 2010.2.
+                HkbTrackHeader32& hEm = hdrs[1];
+                if (hEm.m_elementSizeBytes != static_cast<std::int16_t>(sizeof(HkQsTransform32))
+                    || hEm.m_numData < 1 || hEm.m_dataOffset <= 0) {
+                    return false;
+                }
+                auto* em = reinterpret_cast<HkQsTransform32*>(base + hEm.m_dataOffset);
+                em->pos[0] += disp[0];
+                em->pos[1] += disp[1];
+                em->pos[2] += disp[2];
+                hEm.m_onFraction = 1.0f;
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
         bool SafeWritePoseToTracks(const TrackProbe32& tp, const BoneTransform32* inBuf, std::size_t count) {
             if (!tp.valid || !tp.tracksPtr || count == 0) return false;
             __try {
@@ -485,9 +507,14 @@ namespace SkyDodgeLE::Pose {
                         std::size_t nBones = 0;
                         if (SafeReadPoseFromTracks(tp, localPose, 256, nBones)) {
                             std::uint8_t skipMask[256]{};
-                            skipMask[0] = 1; // keep NPC Root safe until ConsumeRootDelta is wired
+                            skipMask[0] = 1; // displacement is applied via TRACK_EXTRACTED_MOTION (ConsumeRootDelta) below
                             if (PoseDriver32::Get().ApplyToPoseBuffer(0x14u, localPose, nBones, stepDt, skipMask)) {
                                 const bool wrote = SafeWritePoseToTracks(tp, localPose, nBones);
+                                float rootDisp[3]{};
+                                float rootRot[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
+                                if (PoseDriver32::Get().ConsumeRootDelta(0x14u, rootDisp, rootRot)) {
+                                    SafeAddExtractedMotionDelta(tp, rootDisp);
+                                }
                                 if (g_poseApplyLogs < 8) {
                                     const long ai = InterlockedIncrement(&g_poseApplyLogs);
                                     if (ai <= 8) {

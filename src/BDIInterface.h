@@ -17,6 +17,9 @@ namespace SkyDodgeLE {
     public:
         static void SyncGraphVars(Actor* actor, const DodgeGraphVars& vars);
         static bool SendGraphEvent(Actor* actor, const char* eventName);
+        static bool SetGraphVarInt(Actor* actor, const char* varName, int value);
+        static bool SetGraphVarFloat(Actor* actor, const char* varName, float value);
+        static bool SetGraphVarBool(Actor* actor, const char* varName, bool value);
         static void SyncKeytraceVars(Actor* actor, const DodgeGraphVars& vars);
     };
 

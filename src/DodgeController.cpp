@@ -75,14 +75,26 @@ namespace SkyDodgeLE {
             pp.dir8   = clampedDir;
             usedPoseDriver = SkyDodgeLE::Pose::PoseDriver32::Get().StartDodge(actor->formID, pp);
         }
+        DodgeGraphVars vars;
+        vars.inDodge = true;
+        vars.isStepDodge = (dodgeType == 0);
+        vars.dodgeDir8 = clampedDir;
+        vars.dodgeDirX = dirX;
+        vars.dodgeDirY = dirY;
+        vars.dodgeType = dodgeType;
+
         if (!usedPoseDriver) {
             if (!allowNemesis) {
                 _MESSAGE("SkyDodgeLE: dodge dir=%d REJECTED (Native backend active, no matching clip loaded).", clampedDir);
                 return false;
             }
+            // Sync DodgeID / DodgeSpeed / IsDodging BEFORE sending event so TUDM selects the right style immediately.
+            BDIInterface::SyncGraphVars(actor, vars);
             // Send animation event FIRST so we NEVER drain stamina when the graph rejects it!
             const bool ok = BDIInterface::SendGraphEvent(actor, ev);
             if (!ok) {
+                vars.inDodge = false;
+                BDIInterface::SyncGraphVars(actor, vars);
                 _MESSAGE("SkyDodgeLE: dodge dir=%d event='%s' REJECTED (no stamina spent, backend=%d, mode=%d).",
                     clampedDir, ev, cfg.dodgeBackend, cfg.iFrameMode);
                 return false;
@@ -98,14 +110,9 @@ namespace SkyDodgeLE {
             RestoreAV(actor, kActorValue_Stamina, -cost);
         }
 
-        DodgeGraphVars vars;
-        vars.inDodge = true;
-        vars.isStepDodge = (dodgeType == 0);
-        vars.dodgeDir8 = clampedDir;
-        vars.dodgeDirX = dirX;
-        vars.dodgeDirY = dirY;
-        vars.dodgeType = dodgeType;
-        BDIInterface::SyncGraphVars(actor, vars);
+        if (usedPoseDriver) {
+            BDIInterface::SyncGraphVars(actor, vars);
+        }
 
         float iStart = cfg.stepIFrameStart;
         float iDur = cfg.stepIFrameDuration;
