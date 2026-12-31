@@ -8,92 +8,81 @@ namespace SkyDodgeLE {
         return instance;
     }
 
-    void IFrameManager::Activate(Actor* actor, float startDelaySec, float durationSec) {
-        if (!actor) return;
+    void IFrameManager::Activate(std::uint32_t formID, float startDelaySec, float durationSec) {
+        if (formID == 0) return;
         Entry e;
-        e.actor = actor;
         e.elapsed = 0.0f;
         e.startDelay = (std::max)(0.0f, startDelaySec);
         e.endTime = e.startDelay + (std::max)(0.0f, durationSec);
-        e.ghostApplied = false;
         e.active = (e.startDelay <= 0.0f);
+        e.perfectTriggered = false;
 
-        if (e.active && Config::Get().Data().iFrameMode == 1) {
-            ApplyGhost(actor, true);
-            e.ghostApplied = true;
-        }
-        m_entries[actor->formID] = e;
+        std::lock_guard<std::mutex> lock(m_lock);
+        m_entries[formID] = e;
     }
 
-    void IFrameManager::Clear(Actor* actor) {
-        if (!actor) return;
-        auto it = m_entries.find(actor->formID);
-        if (it == m_entries.end()) return;
-        if (it->second.ghostApplied) {
-            ApplyGhost(actor, false);
-        }
-        m_entries.erase(it);
+    void IFrameManager::Clear(std::uint32_t formID) {
+        if (formID == 0) return;
+        std::lock_guard<std::mutex> lock(m_lock);
+        m_entries.erase(formID);
     }
 
     void IFrameManager::ClearAll() {
-        for (auto& [id, e] : m_entries) {
-            if (e.ghostApplied && e.actor) {
-                ApplyGhost(e.actor, false);
-            }
-        }
+        std::lock_guard<std::mutex> lock(m_lock);
         m_entries.clear();
     }
 
     void IFrameManager::Update(float deltaSec) {
-        const auto& cfg = Config::Get().Data();
+        if (deltaSec <= 0.0f) return;
+        const float watchdogMax = Config::Get().Snapshot().watchdogMaxSeconds;
+
+        std::lock_guard<std::mutex> lock(m_lock);
         for (auto it = m_entries.begin(); it != m_entries.end(); ) {
             auto& e = it->second;
             e.elapsed += deltaSec;
 
-            const bool timedOut = (e.elapsed >= cfg.watchdogMaxSeconds) || (e.elapsed >= e.endTime);
-            if (timedOut || !e.actor) {
-                if (e.ghostApplied && e.actor) {
-                    ApplyGhost(e.actor, false);
-                }
+            if (e.elapsed >= watchdogMax || e.elapsed >= e.endTime) {
                 it = m_entries.erase(it);
                 continue;
             }
-
             if (!e.active && e.elapsed >= e.startDelay) {
                 e.active = true;
-                if (cfg.iFrameMode == 1) {
-                    ApplyGhost(e.actor, true);
-                    e.ghostApplied = true;
-                }
             }
             ++it;
         }
     }
 
     bool IFrameManager::IsActorInIFrame(std::uint32_t formID) const {
-        auto it = m_entries.find(formID);
+        if (formID == 0) return false;
+        std::lock_guard<std::mutex> lock(m_lock);
+        const auto it = m_entries.find(formID);
         return (it != m_entries.end()) && it->second.active;
     }
 
     bool IFrameManager::IsActorInPerfectWindow(std::uint32_t formID) const {
-        const auto& cfg = Config::Get().Data();
+        if (formID == 0) return false;
+        const auto cfg = Config::Get().Snapshot();
         if (!cfg.enablePerfectDodge) return false;
-        auto it = m_entries.find(formID);
+
+        std::lock_guard<std::mutex> lock(m_lock);
+        const auto it = m_entries.find(formID);
         if (it == m_entries.end()) return false;
-        return it->second.active && (it->second.elapsed - it->second.startDelay) <= cfg.perfectDodgeWindow;
+        return it->second.active && !it->second.perfectTriggered &&
+            (it->second.elapsed - it->second.startDelay) <= cfg.perfectDodgeWindow;
     }
 
-    void IFrameManager::ApplyGhost(Actor* actor, bool enable) {
-        if (!actor) return;
-        __try {
-            auto* base = DYNAMIC_CAST(actor->baseForm, TESForm, TESActorBase);
-            if (base) {
-                constexpr UInt32 kActorBaseFlag_IsGhost = 0x20000000;
-                if (enable) base->actorData.flags |= kActorBaseFlag_IsGhost;
-                else base->actorData.flags &= ~kActorBaseFlag_IsGhost;
-            }
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-        }
+    bool IFrameManager::ConsumePerfectDodgeTrigger(std::uint32_t formID) {
+        if (formID == 0) return false;
+        const auto cfg = Config::Get().Snapshot();
+        if (!cfg.enablePerfectDodge) return false;
+
+        std::lock_guard<std::mutex> lock(m_lock);
+        auto it = m_entries.find(formID);
+        if (it == m_entries.end()) return false;
+        if (!it->second.active || it->second.perfectTriggered) return false;
+        if ((it->second.elapsed - it->second.startDelay) > cfg.perfectDodgeWindow) return false;
+        it->second.perfectTriggered = true;
+        return true;
     }
 
 }
