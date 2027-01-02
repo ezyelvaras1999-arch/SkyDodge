@@ -300,31 +300,27 @@ namespace SkyDodgeLE::Pose {
     }
 
     const ClipData32* ClipBank32::FindDodgeClip(bool isRoll, int dir8, bool preferTudm) const {
+        // Strict pack & style separation:
+        // - SimpleDodge (preferTudm=false) ONLY uses SimpleDodge/Freeflow clips matching the requested style (Roll vs Sidestep).
+        // - TUDM (preferTudm=true) ONLY uses TUDM clips matching the requested style (Roll vs Sidestep).
+        // - Diagonals fall back to cardinal axis inside the SAME pack & style (never swapping Roll <-> Sidestep).
+        const int d = ((dir8 % 8) + 8) % 8;
+        const int cardinalFallback = (d == 1 || d == 7) ? 0 :
+                                     (d == 3 || d == 5) ? 4 : d;
+
         if (preferTudm) {
-            // TUDM / (DMC) priority when tudm.ini profile is active in KHA-OS
-            if (const ClipData32* tudm = FindClip(TudmClipName(isRoll, dir8))) return tudm;
-            if (!isRoll) {
-                if (const ClipData32* rollSameDir = FindClip(TudmClipName(true, dir8))) return rollSameDir;
+            if (const ClipData32* exact = FindClip(TudmClipName(isRoll, d))) return exact;
+            if (cardinalFallback != d) {
+                if (const ClipData32* card = FindClip(TudmClipName(isRoll, cardinalFallback))) return card;
             }
-            if (const ClipData32* tfwd = FindClip(TudmClipName(isRoll, 0))) return tfwd;
-            if (const ClipData32* tofwd = FindClip(TudmClipName(!isRoll, 0))) return tofwd;
+            return FindClip(TudmClipName(isRoll, 0));
         }
-        // Freeflow / SimpleDodge naming (RollForward.. / StepDodgeForward..)
-        if (const ClipData32* exact = FindClip(DodgeClipName(isRoll, dir8))) {
-            return exact;
+
+        if (const ClipData32* exact = FindClip(DodgeClipName(isRoll, d))) return exact;
+        if (cardinalFallback != d) {
+            if (const ClipData32* card = FindClip(DodgeClipName(isRoll, cardinalFallback))) return card;
         }
-        // Secondary fallback to TUDM naming
-        if (const ClipData32* tudm = FindClip(TudmClipName(isRoll, dir8))) {
-            return tudm;
-        }
-        if (!isRoll) {
-            if (const ClipData32* rollSameDir = FindClip(TudmClipName(true, dir8))) return rollSameDir;
-            if (const ClipData32* ffRollSameDir = FindClip(DodgeClipName(true, dir8))) return ffRollSameDir;
-        }
-        if (const ClipData32* fwd = FindClip(DodgeClipName(isRoll, 0))) return fwd;
-        if (const ClipData32* tfwd = FindClip(TudmClipName(isRoll, 0))) return tfwd;
-        if (const ClipData32* ofwd = FindClip(DodgeClipName(!isRoll, 0))) return ofwd;
-        return FindClip(TudmClipName(!isRoll, 0));
+        return FindClip(DodgeClipName(isRoll, 0));
     }
 
     void ClipBank32::SampleLocalPose(

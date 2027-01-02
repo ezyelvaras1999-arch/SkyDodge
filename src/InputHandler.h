@@ -19,6 +19,8 @@ namespace SkyDodgeLE {
         void Register();
         void Update(float deltaSec);
         bool ConsumeDodgeRequest();
+        bool ConsumeSneakRequest();
+        bool ConsumeAttackRequest();
         int GetDirection8(float& outX, float& outY);
 
         void BeginCapture(CaptureTarget target);
@@ -35,6 +37,8 @@ namespace SkyDodgeLE {
 
         mutable std::mutex m_lock;
         bool m_dodgeQueued = false;
+        bool m_sneakQueued = false;
+        bool m_attackQueued = false;
         float m_bufferTimer = 0.0f;
         bool m_sprintDown = false;
         float m_sprintHoldTime = 0.0f;

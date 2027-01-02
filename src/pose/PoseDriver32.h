@@ -78,6 +78,7 @@ namespace SkyDodgeLE::Pose {
         void ClearAll();
 
         bool IsActorPlaying(std::uint32_t formID) const;
+        bool HasWrittenPoseSinceStart(std::uint32_t formID) const;
         bool GetSlotStatus(
             std::uint32_t formID,
             float&        outTime,

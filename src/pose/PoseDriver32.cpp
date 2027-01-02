@@ -219,6 +219,7 @@ namespace SkyDodgeLE::Pose {
         static std::mutex    g_poseWriteLock;
         static void*         g_dodgeTargetSelf = nullptr;
         static void*         g_playerActiveGraph = nullptr;
+        static std::atomic<bool> g_playerPoseWritten{ false };
 
         // Verified TESV.exe 1.9.32.0.8 helpers from FreeClimb_LE (Engine.h):
         inline bool FcReadable(const void* addr, std::size_t len) {
@@ -618,6 +619,9 @@ namespace SkyDodgeLE::Pose {
                             skipMask[0] = 1; // displacement is applied via TRACK_EXTRACTED_MOTION (ConsumeRootDelta) below
                             if (PoseDriver32::Get().ApplyToPoseBuffer(0x14u, localPose, nBones, stepDt, skipMask)) {
                                 const bool wrote = SafeWritePoseToTracks(tp, localPose, nBones);
+                                if (wrote) {
+                                    g_playerPoseWritten.store(true, std::memory_order_relaxed);
+                                }
                                 float rootDisp[3]{};
                                 float rootRot[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
                                 if (PoseDriver32::Get().ConsumeRootDelta(0x14u, rootDisp, rootRot)) {
@@ -870,7 +874,13 @@ namespace SkyDodgeLE::Pose {
         m_preferTudm = isTudmProf;
 #endif
         const ClipData32* clip = m_bank.FindDodgeClip(params.isRoll, params.dir8, m_preferTudm);
-        if (!clip || clip->numFrames == 0 || clip->duration <= 1e-4f) {
+        if (!clip || clip->numFrames == 0 || clip->duration <= 1e-4f || clip->numTracks > 130u) {
+#if defined(_WIN32)
+            if (clip && clip->numTracks > 130u) {
+                POSE_LOG("SkyDodgeLE [Pose]: rejected clip '%s' (tracks=%u > 130 skeleton limit).",
+                    clip->id.c_str(), clip->numTracks);
+            }
+#endif
             return false;
         }
 
@@ -891,7 +901,7 @@ namespace SkyDodgeLE::Pose {
         slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
         m_slots[formID] = slot;
 #if defined(_WIN32)
-        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerActiveGraph = FcGetActivePlayerGraph(); g_lastApplyQpc.QuadPart = 0; g_playerPlaying.store(true, std::memory_order_relaxed); }
+        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerActiveGraph = FcGetActivePlayerGraph(); g_lastApplyQpc.QuadPart = 0; g_playerPoseWritten.store(false, std::memory_order_relaxed); g_playerPlaying.store(true, std::memory_order_relaxed); }
         POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d preferTudm=%d clip='%s' tracks=%u genCallsSoFar=%ld",
             formID, params.dir8, params.isRoll ? 1 : 0, m_preferTudm ? 1 : 0, clip->id.c_str(), clip->numTracks, g_totalGenCalls);
 #endif
@@ -934,6 +944,16 @@ namespace SkyDodgeLE::Pose {
         std::lock_guard<std::mutex> lock(m_lock);
         const auto it = m_slots.find(formID);
         return it != m_slots.end() && it->second.active;
+    }
+
+    bool PoseDriver32::HasWrittenPoseSinceStart(std::uint32_t formID) const {
+#if defined(_WIN32)
+        if (formID == 0x14u) {
+            return g_playerPoseWritten.load(std::memory_order_relaxed);
+        }
+#endif
+        (void)formID;
+        return false;
     }
 
     bool PoseDriver32::GetSlotStatus(

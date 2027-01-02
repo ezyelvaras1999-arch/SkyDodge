@@ -27,6 +27,10 @@ namespace SkyDodgeLE {
         float m_stateElapsed = 0.0f;
         int m_chainCount = 0;
         int m_activeDir8 = 4;
+        float m_pendingStaminaCost = 0.0f;
+        float m_pendingStaminaTimer = 0.0f;
+        int m_pendingDodgeType = 0;
+        bool m_hasPendingStamina = false;
     };
 
 }

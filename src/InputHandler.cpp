@@ -142,6 +142,11 @@ namespace SkyDodgeLE {
                 if (cfg.dodgeDevice == 0 && cfg.dodgeKeyKeyboard > 0 && btn->keyMask == cfg.dodgeKeyKeyboard && isDown) {
                     QueueDodge();
                 }
+                if (cfg.sneakKey > 0 && btn->keyMask == static_cast<std::uint32_t>(cfg.sneakKey) && isDown &&
+                    !(cfg.dodgeDevice == 0 && btn->keyMask == cfg.dodgeKeyKeyboard)) {
+                    std::lock_guard<std::mutex> lock(m_lock);
+                    m_sneakQueued = true;
+                }
                 if ((cfg.enableSprintTap || cfg.enableDoubleTapSprint) && btn->keyMask == 42) {
                     if (isDown) {
                         if (cfg.enableDoubleTapSprint && m_lastSprintTap <= cfg.doubleTapWindow) {
@@ -166,6 +171,11 @@ namespace SkyDodgeLE {
                 }
                 if (cfg.dodgeDevice == 1 && cfg.dodgeKeyMouse == btn->keyMask && isDown) {
                     QueueDodge();
+                }
+                // Left mouse button (keyMask 0) triggers Dodge Attack when dodging
+                if (cfg.enableNativeDodgeAttack && btn->keyMask == 0 && isDown) {
+                    std::lock_guard<std::mutex> lock(m_lock);
+                    m_attackQueued = true;
                 }
             } else if (btn->deviceType == kDeviceType_Gamepad) {
                 if (cfg.toggleStyleDevice == 2 && cfg.dodgeStyleToggleKey == btn->keyMask && isDown && cfg.combatDodgeStyle == 0) {
@@ -195,6 +205,20 @@ namespace SkyDodgeLE {
         if (!m_dodgeQueued) return false;
         m_dodgeQueued = false;
         m_bufferTimer = 0.0f;
+        return true;
+    }
+
+    bool InputHandler::ConsumeSneakRequest() {
+        std::lock_guard<std::mutex> lock(m_lock);
+        if (!m_sneakQueued) return false;
+        m_sneakQueued = false;
+        return true;
+    }
+
+    bool InputHandler::ConsumeAttackRequest() {
+        std::lock_guard<std::mutex> lock(m_lock);
+        if (!m_attackQueued) return false;
+        m_attackQueued = false;
         return true;
     }
 

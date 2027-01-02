@@ -88,6 +88,17 @@ namespace SkyDodgeLE {
                 return false;
             }
         }
+
+        typedef bool (__thiscall *GetGraphBoolFn)(void*, const BSFixedString*, bool*);
+        bool SafeCallGetBool(void* holder, void* fn, const BSFixedString* name, bool* outVal, bool* outResult) {
+            __try {
+                bool r = reinterpret_cast<GetGraphBoolFn>(fn)(holder, name, outVal);
+                if (outResult) *outResult = r;
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
     }
 
     bool BDIInterface::SetGraphVarInt(Actor* actor, const char* varName, int value) {
@@ -115,6 +126,18 @@ namespace SkyDodgeLE {
         BSFixedString name(varName);
         bool accepted = false;
         return SafeCallSetBool(holder, &name, value, &accepted) && accepted;
+    }
+
+    bool BDIInterface::GetGraphVarBool(Actor* actor, const char* varName, bool& outValue) {
+        outValue = false;
+        if (!actor || !varName || !varName[0]) return false;
+        if (!IsReadableMem(actor, 0x24)) return false;
+        void* holder = reinterpret_cast<UInt8*>(actor) + 0x20;
+        void* fn = ReadVtblSlot(holder, 0x12); // verified GetGraphVariableBool
+        if (!fn) return false;
+        BSFixedString name(varName);
+        bool accepted = false;
+        return SafeCallGetBool(holder, fn, &name, &outValue, &accepted) && accepted;
     }
 
     void BDIInterface::SyncGraphVars(Actor* actor, const DodgeGraphVars& vars) {
