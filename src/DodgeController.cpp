@@ -36,6 +36,10 @@ namespace SkyDodgeLE {
 
         if (m_playerState != DodgeState::Idle) {
             m_stateElapsed += deltaSec;
+            if (SkyDodgeLE::Pose::PoseDriver32::Get().IsActorPlaying(player->formID)) {
+                const bool isRoll = (m_playerState == DodgeState::Roll);
+                SkyDodgeLE::Pose::PoseDriver32::Get().ApplyRootVelocity(player, deltaSec, m_activeDir8, isRoll, 1.0f);
+            }
             if (m_stateElapsed >= Config::Get().Data().watchdogMaxSeconds) {
                 NotifyDodgeStop(player);
             }

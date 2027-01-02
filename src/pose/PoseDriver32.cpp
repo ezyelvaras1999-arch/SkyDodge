@@ -218,6 +218,111 @@ namespace SkyDodgeLE::Pose {
         static volatile long g_poseApplyLogs   = 0;
         static std::mutex    g_poseWriteLock;
         static void*         g_dodgeTargetSelf = nullptr;
+        static void*         g_playerActiveGraph = nullptr;
+
+        // Verified TESV.exe 1.9.32.0.8 helpers from FreeClimb_LE (Engine.h):
+        inline bool FcReadable(const void* addr, std::size_t len) {
+            if (!addr || len == 0) return false;
+            const std::uintptr_t p = reinterpret_cast<std::uintptr_t>(addr);
+            if (p < 0x00010000u || p + len < p) return false;
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (VirtualQuery(addr, &mbi, sizeof(mbi)) == 0) return false;
+            if (mbi.State != MEM_COMMIT) return false;
+            if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+            const std::uintptr_t end = reinterpret_cast<std::uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+            return (p + len) <= end;
+        }
+
+        inline void* FcLink(const void* obj, std::uint32_t off) {
+            if (!FcReadable(obj, off + sizeof(void*))) return nullptr;
+            void* ptr = *reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(obj) + off);
+            return (ptr && (reinterpret_cast<std::uintptr_t>(ptr) & 3u) == 0u) ? ptr : nullptr;
+        }
+
+        inline void* FcGetPlayerCharController(void* actor) {
+            void* process = FcLink(actor, 0x88u);
+            if (!process) return nullptr;
+            void* middle = FcLink(process, 0x04u);
+            if (!middle) return nullptr;
+            return FcLink(middle, 0x15Cu);
+        }
+
+        inline float FcHavokScale() {
+            const float* s = reinterpret_cast<const float*>(0x01B11570u);
+            if (!FcReadable(s, sizeof(float))) return 1.0f / 69.99125f;
+            return (*s > 0.0001f && *s < 1.0f) ? *s : (1.0f / 69.99125f);
+        }
+
+        inline void* FcGetActivePlayerGraph() {
+            __try {
+                void* const* pPlayer = reinterpret_cast<void* const*>(0x01310588u);
+                if (!FcReadable(pPlayer, sizeof(void*)) || !*pPlayer) return nullptr;
+                std::uint8_t* player = reinterpret_cast<std::uint8_t*>(*pPlayer);
+                if (!FcReadable(player + 0x20, sizeof(void*))) return nullptr;
+                void* holder = player + 0x20;
+                void** vtbl = *reinterpret_cast<void***>(holder);
+                if (!FcReadable(vtbl, 3 * sizeof(void*))) return nullptr;
+                typedef bool (__thiscall *GetMgrFn)(void*, void**);
+                void* mgr = nullptr;
+                if (!reinterpret_cast<GetMgrFn>(vtbl[2])(holder, &mgr) || !mgr) return nullptr;
+                if (!FcReadable(reinterpret_cast<std::uint8_t*>(mgr) + 0x20, 0x40)) return nullptr;
+                const std::uint32_t cap  = *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(mgr) + 0x20);
+                const std::uint32_t size = *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(mgr) + 0x28);
+                if (size == 0) return nullptr;
+                void* const* data = (cap & 0x80000000u)
+                    ? reinterpret_cast<void* const*>(reinterpret_cast<const std::uint8_t*>(mgr) + 0x24)
+                    : *reinterpret_cast<void* const* const*>(reinterpret_cast<const std::uint8_t*>(mgr) + 0x24);
+                if (!FcReadable(data, size * sizeof(void*))) return nullptr;
+                std::uint32_t idx = *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const std::uint8_t*>(mgr) + 0x5C);
+                if (idx >= size) idx = 0;
+                return data[idx];
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return nullptr;
+            }
+        }
+
+        // Checks whether `self` (hkbBehaviorGraph*) belongs to `g_playerActiveGraph` if known.
+        inline bool FcMatchesPlayerGraph(void* self, void* context) {
+            if (!g_playerActiveGraph || !self) return true;
+            __try {
+                if (self == g_playerActiveGraph) return true;
+                std::uint32_t ctxChar = 0;
+                if (context && FcReadable(context, 4)) {
+                    ctxChar = *reinterpret_cast<const std::uint32_t*>(context);
+                }
+                const std::uint32_t selfVal = reinterpret_cast<std::uint32_t>(self);
+                const std::uint32_t* words = reinterpret_cast<const std::uint32_t*>(g_playerActiveGraph);
+                if (FcReadable(words, 0x100)) {
+                    for (int i = 0; i < 64; ++i) {
+                        if (words[i] == selfVal) return true;
+                        if (ctxChar != 0 && words[i] == ctxChar) return true;
+                    }
+                }
+                return false;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return true;
+            }
+        }
+
+        inline bool FcSafeSetControllerHorizVel(void* ctrl, float vxGame, float vyGame) {
+            if (!ctrl || !FcReadable(ctrl, sizeof(void*))) return false;
+            __try {
+                void** vtbl = *reinterpret_cast<void***>(ctrl);
+                if (!FcReadable(vtbl, 8 * sizeof(void*))) return false;
+                typedef void (__thiscall *GetVelFn)(void*, float*);
+                typedef void (__thiscall *SetVelFn)(void*, const float*);
+                __declspec(align(16)) float vel[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                reinterpret_cast<GetVelFn>(vtbl[6])(ctrl, vel);
+                const float scale = FcHavokScale();
+                vel[0] = vxGame * scale;
+                vel[1] = vyGame * scale;
+                // Keep vel[2] untouched so gravity/jumps/slopes remain natural.
+                reinterpret_cast<SetVelFn>(vtbl[7])(ctrl, vel);
+                return true;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
         static LARGE_INTEGER g_qpcFreq{};
         static LARGE_INTEGER g_lastApplyQpc{};
 
@@ -495,6 +600,9 @@ namespace SkyDodgeLE::Pose {
                     }
                 }
                 if (probed && tp.poseIdx >= 0 && tp.hPose.m_numData >= 90 && tp.hPose.m_numData <= 130) {
+                    if (g_playerActiveGraph != nullptr && !FcMatchesPlayerGraph(self, context)) {
+                        return;
+                    }
                     if (g_dodgeTargetSelf == nullptr) {
                         g_dodgeTargetSelf = self;
                     }
@@ -783,7 +891,7 @@ namespace SkyDodgeLE::Pose {
         slot.currentWeight = (slot.params.blendInSec <= 1e-4f) ? 1.0f : 0.0f;
         m_slots[formID] = slot;
 #if defined(_WIN32)
-        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerPlaying.store(true, std::memory_order_relaxed); }
+        if (formID == 0x14u) { g_dodgeTargetSelf = nullptr; g_playerActiveGraph = FcGetActivePlayerGraph(); g_lastApplyQpc.QuadPart = 0; g_playerPlaying.store(true, std::memory_order_relaxed); }
         POSE_LOG("SkyDodgeLE [Pose]: StartDodge form=%08X dir=%d isRoll=%d preferTudm=%d clip='%s' tracks=%u genCallsSoFar=%ld",
             formID, params.dir8, params.isRoll ? 1 : 0, m_preferTudm ? 1 : 0, clip->id.c_str(), clip->numTracks, g_totalGenCalls);
 #endif
@@ -906,6 +1014,56 @@ namespace SkyDodgeLE::Pose {
             boneSkipMask,
             slot.currentWeight);
         return true;
+    }
+
+    bool PoseDriver32::ApplyRootVelocity(
+        void* actorPtr,
+        float dtSec,
+        int   dir8,
+        bool  isRoll,
+        float speedScale)
+    {
+#if defined(_WIN32)
+        if (!actorPtr || dtSec <= 1e-5f) return false;
+        void* ctrl = FcGetPlayerCharController(actorPtr);
+        if (!ctrl) return false;
+
+        // Read actor yaw (TESObjectREFR::rot.z at +0x30) safely.
+        const std::uint8_t* raw = reinterpret_cast<const std::uint8_t*>(actorPtr);
+        if (!FcReadable(raw + 0x28, 12)) return false;
+        const float yaw = *reinterpret_cast<const float*>(raw + 0x30);
+
+        // Vanilla 8-way direction table relative to player facing:
+        //   0=F, 1=FR, 2=R, 3=BR, 4=B, 5=BL, 6=L, 7=FL
+        static constexpr float kPi = 3.14159265f;
+        const int d = ((dir8 % 8) + 8) % 8;
+        const float relAngle = static_cast<float>(d) * (kPi * 0.25f);
+        const float worldAngle = yaw + relAngle;
+
+        // Skyrim world forward for yaw is (sin(yaw), cos(yaw)).
+        const float dirX = std::sin(worldAngle);
+        const float dirY = std::cos(worldAngle);
+
+        // Try clip root delta first; if near-zero (in-place clip), drive smooth physics impulse.
+        float disp[3] = { 0.0f, 0.0f, 0.0f };
+        float rot[4]  = { 0.0f, 0.0f, 0.0f, 1.0f };
+        float speedUnits = isRoll ? 420.0f : 360.0f;
+        if (ConsumeRootDelta(0x14u, disp, rot)) {
+            const float mag = std::sqrt(disp[0] * disp[0] + disp[1] * disp[1]);
+            if (mag > 0.05f) {
+                const float fromClip = (mag / std::max(dtSec, 0.008f)) * 70.0f;
+                if (fromClip > 60.0f && fromClip < 900.0f) {
+                    speedUnits = fromClip;
+                }
+            }
+        }
+        speedUnits *= std::max(0.2f, speedScale);
+
+        return FcSafeSetControllerHorizVel(ctrl, dirX * speedUnits, dirY * speedUnits);
+#else
+        (void)actorPtr; (void)dtSec; (void)dir8; (void)isRoll; (void)speedScale;
+        return false;
+#endif
     }
 
     bool PoseDriver32::ConsumeRootDelta(

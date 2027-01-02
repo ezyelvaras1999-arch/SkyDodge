@@ -4,26 +4,45 @@
 namespace SkyDodgeLE {
 
     namespace {
-        // Exact TESV.exe 1.9.32.0 layout verified from NahIDWin-2-main:
+        // Exact TESV.exe 1.9.32.0.8 layout verified from FreeClimb_LE (Engine.h):
         //   holder = (UInt8*)actor + 0x20  (IAnimationGraphManagerHolder)
-        //   vtable slot 1 = NotifyAnimationGraph(const BSFixedString*)
+        //   vtable slot 0x01 = NotifyAnimationGraph(const BSFixedString&)
+        //   vtable slot 0x10 = GetGraphVariableFloat(const BSFixedString&, float&)
+        //   vtable slot 0x11 = GetGraphVariableInt(const BSFixedString&, SInt32&)
+        //   vtable slot 0x12 = GetGraphVariableBool(const BSFixedString&, bool&)
+        //   SetGraphVariableBool  = 0x00650C60 (__thiscall on holder)
+        //   SetGraphVariableInt   = 0x00650C80 (__thiscall on holder)
+        //   SetGraphVariableFloat = 0x00650CA0 (__thiscall on holder)
         constexpr int kNotifySlot = 1;
+        constexpr uintptr_t kAddrSetGraphVarBool  = 0x00650C60u;
+        constexpr uintptr_t kAddrSetGraphVarInt   = 0x00650C80u;
+        constexpr uintptr_t kAddrSetGraphVarFloat = 0x00650CA0u;
+
         typedef bool (__thiscall *NotifyGraphFn)(void*, const BSFixedString*);
         typedef bool (__thiscall *SetGraphIntFn)(void*, const BSFixedString*, SInt32);
         typedef bool (__thiscall *SetGraphFloatFn)(void*, const BSFixedString*, float);
         typedef bool (__thiscall *SetGraphBoolFn)(void*, const BSFixedString*, bool);
 
-        // Runtime-discovered slots inside IAnimationGraphManagerHolder vtable (never blindly guessed).
-        static bool g_varSlotsProbed = false;
-        static int  g_slotSetFloat   = -1;
-        static int  g_slotSetInt     = -1;
-        static int  g_slotSetBool    = -1;
-        static volatile long g_varLogCount = 0;
+        static volatile long g_varLogCount   = 0;
+        static volatile long g_eventLogCount = 0;
+
+        bool IsReadableMem(const void* addr, size_t len) {
+            if (!addr || len == 0) return false;
+            const uintptr_t p = reinterpret_cast<uintptr_t>(addr);
+            if (p < 0x00010000u || p + len < p) return false;
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (VirtualQuery(addr, &mbi, sizeof(mbi)) == 0) return false;
+            if (mbi.State != MEM_COMMIT) return false;
+            if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+            const uintptr_t end = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+            return (p + len) <= end;
+        }
 
         void* ReadVtblSlot(void* obj, int slot) {
+            if (!IsReadableMem(obj, sizeof(void*))) return nullptr;
             __try {
                 void** vtbl = *reinterpret_cast<void***>(obj);
-                if (!vtbl) return nullptr;
+                if (!vtbl || !IsReadableMem(vtbl + slot, sizeof(void*))) return nullptr;
                 return vtbl[slot];
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return nullptr;
@@ -40,9 +59,9 @@ namespace SkyDodgeLE {
             }
         }
 
-        bool SafeCallSetInt(void* holder, void* fn, const BSFixedString* name, SInt32 val, bool* outResult) {
+        bool SafeCallSetInt(void* holder, const BSFixedString* name, SInt32 val, bool* outResult) {
             __try {
-                bool r = reinterpret_cast<SetGraphIntFn>(fn)(holder, name, val);
+                bool r = reinterpret_cast<SetGraphIntFn>(kAddrSetGraphVarInt)(holder, name, val);
                 if (outResult) *outResult = r;
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -50,9 +69,9 @@ namespace SkyDodgeLE {
             }
         }
 
-        bool SafeCallSetFloat(void* holder, void* fn, const BSFixedString* name, float val, bool* outResult) {
+        bool SafeCallSetFloat(void* holder, const BSFixedString* name, float val, bool* outResult) {
             __try {
-                bool r = reinterpret_cast<SetGraphFloatFn>(fn)(holder, name, val);
+                bool r = reinterpret_cast<SetGraphFloatFn>(kAddrSetGraphVarFloat)(holder, name, val);
                 if (outResult) *outResult = r;
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -60,118 +79,42 @@ namespace SkyDodgeLE {
             }
         }
 
-        bool SafeCallSetBool(void* holder, void* fn, const BSFixedString* name, bool val, bool* outResult) {
+        bool SafeCallSetBool(void* holder, const BSFixedString* name, bool val, bool* outResult) {
             __try {
-                bool r = reinterpret_cast<SetGraphBoolFn>(fn)(holder, name, val);
+                bool r = reinterpret_cast<SetGraphBoolFn>(kAddrSetGraphVarBool)(holder, name, val);
                 if (outResult) *outResult = r;
                 return true;
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 return false;
             }
-        }
-
-        // Probe IAnimationGraphManagerHolder::SetGraphVariable{Float,Int,Bool} wrappers in slots 12..19.
-        // We check the standard Skyrim LE 1.9.32.0 wrapper pattern (ret 0x08 -> C2 08 00 inside first 64 bytes)
-        // and verify each type against known graph variables without crashing.
-        bool HasRet8(void* fn) {
-            if (!fn) return false;
-            __try {
-                const auto* b = reinterpret_cast<const unsigned char*>(fn);
-                for (int i = 0; i < 64; ++i) {
-                    if (b[i] == 0xC2 && b[i + 1] == 0x08 && b[i + 2] == 0x00) {
-                        return true;
-                    }
-                }
-                return false;
-            } __except (EXCEPTION_EXECUTE_HANDLER) {
-                return false;
-            }
-        }
-
-        void EnsureVarSlotsProbed(void* holder) {
-            if (g_varSlotsProbed || !holder) return;
-            g_varSlotsProbed = true;
-
-            int candidates[8]{};
-            int nCand = 0;
-            for (int slot = 12; slot <= 19 && nCand < 8; ++slot) {
-                void* fn = ReadVtblSlot(holder, slot);
-                if (HasRet8(fn)) {
-                    candidates[nCand++] = slot;
-                }
-            }
-
-            // Test candidates safely against vanilla/TUDM graph variables.
-            BSFixedString vFloat("DodgeSpeed");
-            BSFixedString vFloatFallback("staggerDirection");
-            BSFixedString vInt("DodgeID");
-            BSFixedString vBool("IsDodging");
-
-            for (int i = 0; i < nCand; ++i) {
-                const int slot = candidates[i];
-                void* fn = ReadVtblSlot(holder, slot);
-                if (!fn) continue;
-                bool ok = false;
-                if (g_slotSetFloat < 0) {
-                    if ((SafeCallSetFloat(holder, fn, &vFloat, 1.0f, &ok) && ok) ||
-                        (SafeCallSetFloat(holder, fn, &vFloatFallback, 0.0f, &ok) && ok)) {
-                        g_slotSetFloat = slot;
-                        continue;
-                    }
-                }
-                if (g_slotSetInt < 0) {
-                    if (SafeCallSetInt(holder, fn, &vInt, 1, &ok) && ok) {
-                        g_slotSetInt = slot;
-                        continue;
-                    }
-                }
-                if (g_slotSetBool < 0) {
-                    if (SafeCallSetBool(holder, fn, &vBool, false, &ok) && ok) {
-                        g_slotSetBool = slot;
-                        continue;
-                    }
-                }
-            }
-
-            _MESSAGE("SkyDodgeLE [BDI]: graph var slots probed (cands=%d float=%d int=%d bool=%d).",
-                nCand, g_slotSetFloat, g_slotSetInt, g_slotSetBool);
         }
     }
 
     bool BDIInterface::SetGraphVarInt(Actor* actor, const char* varName, int value) {
         if (!actor || !varName || !varName[0]) return false;
+        if (!IsReadableMem(actor, 0x24)) return false;
         void* holder = reinterpret_cast<UInt8*>(actor) + 0x20;
-        EnsureVarSlotsProbed(holder);
-        if (g_slotSetInt < 0) return false;
-        void* fn = ReadVtblSlot(holder, g_slotSetInt);
-        if (!fn) return false;
         BSFixedString name(varName);
         bool accepted = false;
-        return SafeCallSetInt(holder, fn, &name, static_cast<SInt32>(value), &accepted) && accepted;
+        return SafeCallSetInt(holder, &name, static_cast<SInt32>(value), &accepted) && accepted;
     }
 
     bool BDIInterface::SetGraphVarFloat(Actor* actor, const char* varName, float value) {
         if (!actor || !varName || !varName[0]) return false;
+        if (!IsReadableMem(actor, 0x24)) return false;
         void* holder = reinterpret_cast<UInt8*>(actor) + 0x20;
-        EnsureVarSlotsProbed(holder);
-        if (g_slotSetFloat < 0) return false;
-        void* fn = ReadVtblSlot(holder, g_slotSetFloat);
-        if (!fn) return false;
         BSFixedString name(varName);
         bool accepted = false;
-        return SafeCallSetFloat(holder, fn, &name, value, &accepted) && accepted;
+        return SafeCallSetFloat(holder, &name, value, &accepted) && accepted;
     }
 
     bool BDIInterface::SetGraphVarBool(Actor* actor, const char* varName, bool value) {
         if (!actor || !varName || !varName[0]) return false;
+        if (!IsReadableMem(actor, 0x24)) return false;
         void* holder = reinterpret_cast<UInt8*>(actor) + 0x20;
-        EnsureVarSlotsProbed(holder);
-        if (g_slotSetBool < 0) return false;
-        void* fn = ReadVtblSlot(holder, g_slotSetBool);
-        if (!fn) return false;
         BSFixedString name(varName);
         bool accepted = false;
-        return SafeCallSetBool(holder, fn, &name, value, &accepted) && accepted;
+        return SafeCallSetBool(holder, &name, value, &accepted) && accepted;
     }
 
     void BDIInterface::SyncGraphVars(Actor* actor, const DodgeGraphVars& vars) {
@@ -200,14 +143,24 @@ namespace SkyDodgeLE {
 
     bool BDIInterface::SendGraphEvent(Actor* actor, const char* eventName) {
         if (!actor || !eventName || !eventName[0]) return false;
+        if (!IsReadableMem(actor, 0x24)) return false;
 
         void* holder = reinterpret_cast<UInt8*>(actor) + 0x20;
         void* fn = ReadVtblSlot(holder, kNotifySlot);
-        if (!fn) return false;
+        if (!fn) {
+            if (InterlockedIncrement(&g_eventLogCount) <= 16) {
+                _MESSAGE("SkyDodgeLE [BDI]: SendGraphEvent '%s' holder=%p fn=NULL", eventName, holder);
+            }
+            return false;
+        }
 
         BSFixedString ev(eventName);
         bool accepted = false;
         const bool ok = SafeCallNotify(holder, fn, &ev, &accepted);
+        if ((!ok || !accepted) && InterlockedIncrement(&g_eventLogCount) <= 16) {
+            _MESSAGE("SkyDodgeLE [BDI]: SendGraphEvent '%s' holder=%p fn=%p ok=%d accepted=%d",
+                eventName, holder, fn, ok ? 1 : 0, accepted ? 1 : 0);
+        }
         return ok && accepted;
     }
 

@@ -95,6 +95,15 @@ namespace SkyDodgeLE::Pose {
             float               dtSec,
             const std::uint8_t* boneSkipMask = nullptr);
 
+        // Applies directional dodge velocity through TESV.exe CharacterController (verified FreeClimb_LE chain).
+        // Preserves vertical gravity (vel[2]), wall collision, and slopes. No-op on non-Win32.
+        bool ApplyRootVelocity(
+            void* actorPtr,
+            float dtSec,
+            int   dir8,
+            bool  isRoll,
+            float speedScale = 1.0f);
+
         // Consumes the local-space root motion delta since the previous call (scaled by rootMotionScale).
         // Returns false when no active slot exists or delta is zero.
         bool ConsumeRootDelta(
